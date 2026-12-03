@@ -1,1 +1,14 @@
-export type { Component, Health, Model, SystemStatus } from "@/api";
+export type {
+  Component,
+  Document,
+  DocumentDetail,
+  DocumentList,
+  Health,
+  IndexerState,
+  IndexProgress,
+  Model,
+  Passage,
+  PassagePage,
+  SyncReport,
+  SystemStatus,
+} from "@/api";

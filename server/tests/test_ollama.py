@@ -1,3 +1,5 @@
+import json
+
 import httpx
 import pytest
 
@@ -63,3 +65,31 @@ async def test_bad_answers(response: httpx.Response, message: str) -> None:
 
     with pytest.raises(OllamaError, match=message):
         await ollama.installed_models()
+
+
+async def test_embed() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/embed"
+        body = json.loads(request.content)
+        assert body == {"model": "nomic-embed-text", "input": ["a", "b"], "truncate": True}
+        return httpx.Response(200, json={"embeddings": [[0.1, 0.2], [0.3, 0.4]]})
+
+    ollama = ollama_answering(httpx.MockTransport(handler))
+
+    assert await ollama.embed("nomic-embed-text", ["a", "b"]) == [[0.1, 0.2], [0.3, 0.4]]
+
+
+async def test_embed_passes_on_ollamas_message() -> None:
+    response = httpx.Response(404, json={"error": "model 'nomic-embed-text' not found"})
+    ollama = ollama_answering(httpx.MockTransport(lambda _: response))
+
+    with pytest.raises(OllamaError, match="Ollama: model 'nomic-embed-text' not found"):
+        await ollama.embed("nomic-embed-text", ["a"])
+
+
+async def test_embed_count_must_match() -> None:
+    response = httpx.Response(200, json={"embeddings": [[0.1]]})
+    ollama = ollama_answering(httpx.MockTransport(lambda _: response))
+
+    with pytest.raises(OllamaError, match="one embedding per input"):
+        await ollama.embed("nomic-embed-text", ["a", "b"])

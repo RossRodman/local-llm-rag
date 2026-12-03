@@ -48,7 +48,10 @@ async def test_migrate_applies_once(database_url: str, tmp_path: Path) -> None:
     migrations = load_migrations(tmp_path)
 
     async with await psycopg.AsyncConnection.connect(database_url, autocommit=True) as conn:
-        await conn.execute("DROP TABLE IF EXISTS migration_test, schema_migrations")
+        # A schema of its own, so the app's schema_migrations is left alone.
+        await conn.execute("DROP SCHEMA IF EXISTS migration_test CASCADE")
+        await conn.execute("CREATE SCHEMA migration_test")
+        await conn.execute("SET search_path TO migration_test")
         try:
             assert await migrate(conn, migrations) == ["0001"]
             assert await migrate(conn, migrations) == []
@@ -56,7 +59,7 @@ async def test_migrate_applies_once(database_url: str, tmp_path: Path) -> None:
             cursor = await conn.execute("SELECT count(*) FROM migration_test")
             assert await cursor.fetchone() == (1,)
         finally:
-            await conn.execute("DROP TABLE IF EXISTS migration_test, schema_migrations")
+            await conn.execute("DROP SCHEMA migration_test CASCADE")
 
 
 @pytest.mark.integration

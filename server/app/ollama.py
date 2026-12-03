@@ -19,7 +19,8 @@ class Ollama:
         self,
         base_url: str,
         *,
-        timeout: float = 10.0,
+        # Generous: a model is loaded into memory on its first request.
+        timeout: float = 120.0,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self._client = httpx.AsyncClient(base_url=base_url, timeout=timeout, transport=transport)
@@ -46,13 +47,26 @@ class Ollama:
             if isinstance(model, dict) and isinstance(model.get("name"), str)
         }
 
+    async def embed(self, model: str, inputs: list[str]) -> list[list[float]]:
+        """One embedding per input, in the same order."""
+        body = await self._request(
+            "POST", "/api/embed", json={"model": model, "input": inputs, "truncate": True}
+        )
+        embeddings = body.get("embeddings")
+        if not isinstance(embeddings, list) or len(embeddings) != len(inputs):
+            raise OllamaError("Ollama did not return one embedding per input")
+        return embeddings
+
     async def _get(self, path: str) -> dict[str, Any]:
+        return await self._request("GET", path)
+
+    async def _request(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
         try:
-            response = await self._client.get(path)
+            response = await self._client.request(method, path, **kwargs)
             response.raise_for_status()
             body = response.json()
         except httpx.HTTPStatusError as error:
-            raise OllamaError(f"Ollama answered {error.response.status_code}") from error
+            raise OllamaError(_describe(error.response)) from error
         except httpx.HTTPError as error:
             raise OllamaError(f"Ollama is unreachable at {self._client.base_url}") from error
         except ValueError as error:
@@ -61,3 +75,14 @@ class Ollama:
         if not isinstance(body, dict):
             raise OllamaError("Ollama sent an unexpected response")
         return body
+
+
+def _describe(response: httpx.Response) -> str:
+    """Ollama's own error message when it sends one ("model 'x' not found")."""
+    try:
+        message = response.json().get("error")
+    except (ValueError, AttributeError):
+        message = None
+    if isinstance(message, str) and message:
+        return f"Ollama: {message}"
+    return f"Ollama answered {response.status_code}"

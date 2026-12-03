@@ -42,21 +42,7 @@ function StatusCard({ item }: { item: StatusItem }) {
             <Typography variant="caption" sx={{ color: "text.secondary" }}>
               {item.hint.text}
             </Typography>
-            <Box
-              component="code"
-              sx={[
-                Styled.Mono,
-                {
-                  display: "block",
-                  mt: 0.5,
-                  p: 1,
-                  borderRadius: 1,
-                  fontSize: "0.75rem",
-                  bgcolor: "action.hover",
-                  overflowWrap: "anywhere",
-                },
-              ]}
-            >
+            <Box component="code" sx={[Styled.Mono, Styled.CodeBlock, { mt: 0.5 }]}>
               {item.hint.command}
             </Box>
           </Box>

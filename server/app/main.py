@@ -3,6 +3,8 @@
 uvicorn app.main:create_app --factory
 """
 
+import asyncio
+import contextlib
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -11,8 +13,9 @@ from fastapi import FastAPI
 
 from app.config import Settings, get_settings
 from app.db import Database
+from app.ingest.indexer import Indexer
 from app.ollama import Ollama
-from app.routes import health, status
+from app.routes import documents, health, status
 from app.status import DatabaseProbe, OllamaProbe
 
 log = logging.getLogger("app")
@@ -41,8 +44,14 @@ def create_app(
     *,
     db: DatabaseProbe | None = None,
     ollama: OllamaProbe | None = None,
+    watch: bool = True,
 ) -> FastAPI:
-    """Build the app. Tests pass their own `db` and `ollama`; otherwise they come from settings."""
+    """Build the app.
+
+    Without `db` and `ollama` they are made from the settings, and the database is
+    connected and migrated at startup. Tests pass their own, already open. With a
+    real `Database`, the indexer watches the documents folder unless `watch` is off.
+    """
     settings = settings or get_settings()
     _configure_logging(settings.log_level)
 
@@ -56,7 +65,28 @@ def create_app(
                 log.info("Connected to Postgres, schema up to date")
             app.state.db = db or own_db
             app.state.ollama = ollama or own_ollama
-            yield
+
+            watcher: asyncio.Task[None] | None = None
+            if isinstance(app.state.db, Database):
+                app.state.indexer = Indexer(
+                    app.state.db.pool,
+                    app.state.ollama,
+                    documents_dir=settings.documents_dir,
+                    embed_model=settings.embed_model,
+                    chunk_size=settings.chunk_size,
+                    chunk_overlap=settings.chunk_overlap,
+                    batch_size=settings.embed_batch_size,
+                    watch_interval=settings.watch_interval,
+                )
+                if watch:
+                    watcher = asyncio.create_task(app.state.indexer.watch(), name="indexer")
+            try:
+                yield
+            finally:
+                if watcher:
+                    watcher.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await watcher
         finally:
             if own_db:
                 await own_db.close()
@@ -72,4 +102,5 @@ def create_app(
     app.state.settings = settings
     app.include_router(health.router)
     app.include_router(status.router)
+    app.include_router(documents.router)
     return app
