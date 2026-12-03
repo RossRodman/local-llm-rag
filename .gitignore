@@ -1,0 +1,25 @@
+# Secrets
+.env
+*.pem
+
+# Your documents stay on your machine
+documents/*
+!documents/.gitkeep
+
+# Python
+.venv/
+__pycache__/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+
+# Node
+node_modules/
+dist/
+coverage/
+*.local
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/

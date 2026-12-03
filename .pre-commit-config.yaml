@@ -1,0 +1,49 @@
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-json
+        exclude: ^client/tsconfig.*\.json$
+      - id: check-toml
+      - id: check-added-large-files
+      - id: detect-private-key
+
+  # Server (uses the project's own Ruff and mypy from server/.venv)
+  - repo: local
+    hooks:
+      - id: ruff-format
+        name: ruff format
+        entry: uv run --directory server ruff format
+        language: system
+        types: [python]
+        files: ^server/
+      - id: ruff
+        name: ruff
+        entry: uv run --directory server ruff check --fix
+        language: system
+        types: [python]
+        files: ^server/
+      - id: mypy
+        name: mypy
+        entry: uv run --directory server mypy app tests
+        language: system
+        pass_filenames: false
+        files: ^server/.*\.py$
+
+  # Client
+  - repo: local
+    hooks:
+      - id: prettier-client
+        name: prettier (client)
+        entry: client/node_modules/.bin/prettier --write --ignore-unknown
+        language: system
+        files: ^client/
+        exclude: ^client/package-lock\.json$
+      - id: oxlint-client
+        name: oxlint (client)
+        entry: client/node_modules/.bin/oxlint -c client/.oxlintrc.json --deny-warnings
+        language: system
+        files: ^client/src/.*\.(ts|tsx)$
