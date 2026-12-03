@@ -4,7 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -16,15 +16,24 @@ class Settings(BaseSettings):
     )
 
     # Postgres with the pgvector extension.
-    database_url: str = "postgresql://rag:rag@localhost:5433/rag"
+    database_url: str = "postgresql://rag:rag@localhost:55432/rag"
 
     # The Ollama server and the two models it runs: one answers, one embeds.
     ollama_url: str = "http://localhost:11434"
     chat_model: str = Field(default="llama3.2:3b", min_length=1)
     embed_model: str = Field(default="nomic-embed-text", min_length=1)
 
-    # The folder of PDFs to answer from.
+    # The folder of PDFs to answer from, and how often it is checked for
+    # new, changed and deleted files (seconds; 0 turns the watcher off).
     documents_dir: Path = Path("../documents")
+    watch_interval: int = Field(default=30, ge=0)
+
+    # Passages: about this many characters, each repeating the end of the one
+    # before, so a sentence cut at a boundary is whole in one of them.
+    chunk_size: int = Field(default=1200, ge=200, le=8000)
+    chunk_overlap: int = Field(default=200, ge=0)
+    # Passages sent to the embedding model per request.
+    embed_batch_size: int = Field(default=16, ge=1, le=256)
 
     log_level: Literal["debug", "info", "warning", "error"] = "info"
 
@@ -41,6 +50,12 @@ class Settings(BaseSettings):
         if not value.startswith(("http://", "https://")):
             raise ValueError("must be an http:// or https:// URL")
         return value.rstrip("/")
+
+    @model_validator(mode="after")
+    def _overlap_fits(self) -> "Settings":
+        if self.chunk_overlap * 2 > self.chunk_size:
+            raise ValueError("chunk_overlap must be at most half of chunk_size")
+        return self
 
 
 @lru_cache

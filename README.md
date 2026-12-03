@@ -36,7 +36,7 @@ flowchart LR
 | | |
 |---|---|
 | **LLM** | Ollama: a chat model (Llama 3.2 3B by default, or Qwen) and an embedding model (`nomic-embed-text`) |
-| **Server** | Python 3.13, FastAPI, Pydantic Settings, psycopg 3 (async pool), httpx |
+| **Server** | Python 3.13, FastAPI, Pydantic Settings, psycopg 3 (async pool, `COPY` for passages), httpx, pypdf |
 | **Database** | Postgres 17 with pgvector; plain SQL migrations applied at startup |
 | **Web UI** | React 19, TypeScript (strict), Vite, Material UI 9 (light and dark), TanStack Query, React Router |
 | **Tests** | pytest, with the integration tests against a real Postgres + pgvector; Vitest and Testing Library for the UI |
@@ -82,6 +82,39 @@ curl localhost:8000/api/status
 
 `/health` only says the server is up (Docker's health check uses it). `/api/status` checks each part: Postgres, the pgvector extension, Ollama, and whether both models are downloaded. It answers `"degraded"` while anything is missing.
 
+### Adding documents
+
+Copy PDFs into `documents/`, next to `docker-compose.yml`. Subfolders work too.
+
+```bash
+cp ~/Downloads/*.pdf documents/
+```
+
+The server checks the folder at startup and then every 30 seconds (**Scan now** on the Documents page checks right away):
+
+- **New and changed files** are read page by page, split into passages of about 1,200 characters (each repeating the last ~200 characters of the one before, so nothing is cut in half) and embedded. A file's old passages are replaced in one transaction, so a search never sees half a file.
+- **Unchanged files** are skipped without being opened: the size and modification time match. A file that was only touched (same SHA-256) is not indexed again either.
+- **Deleted files** leave the index.
+- **Files that can't be indexed** are listed with the reason: a scanned PDF without a text layer (OCR is not supported), a password, a damaged file. They are tried again when they change.
+- **Changing the embedding model or the passage size** re-indexes every file, since the old vectors no longer compare.
+
+The Documents page lists every file with its pages, passages and status, and shows the progress while indexing. Each document's page shows the exact passages the model reads, with links that open the PDF at that page.
+
+To index from the terminal instead, and see what happened:
+
+```bash
+docker compose exec server python -m app.ingest
+# 2 added, 0 updated, 0 unchanged, 0 removed, 1 failed
+```
+
+| API | |
+|---|---|
+| `GET /api/documents` | Every document, and what the indexer is doing (progress, last check) |
+| `POST /api/documents/sync` | Check the folder now |
+| `GET /api/documents/{id}` | One document, with its SHA-256 and how it was indexed |
+| `GET /api/documents/{id}/passages?offset=0&limit=20` | Its passages, in order, with their pages |
+| `GET /api/documents/{id}/file` | The PDF itself, shown in the browser (`#page=4` opens page 4) |
+
 ### Without Docker
 
 Requires [uv](https://docs.astral.sh/uv/) and Node 20.19+. Postgres and Ollama still run in Docker (or use your own Ollama, see below). In three terminals:
@@ -103,22 +136,26 @@ On a Mac, Ollama in Docker runs on the CPU only. The [Ollama app](https://ollama
 |---|---|---|
 | `CHAT_MODEL` | `llama3.2:3b` | The Ollama model that answers |
 | `EMBED_MODEL` | `nomic-embed-text` | The Ollama model that embeds passages and questions |
-| `DATABASE_URL` | `postgresql://rag:rag@localhost:5433/rag` | Postgres with pgvector (set for you in Docker) |
+| `DATABASE_URL` | `postgresql://rag:rag@localhost:55432/rag` | Postgres with pgvector (set for you in Docker) |
 | `OLLAMA_URL` | `http://localhost:11434` | The Ollama server (set for you in Docker) |
 | `DOCUMENTS_DIR` | `../documents` | The folder of PDFs (`./documents`, mounted read-only in Docker) |
+| `WATCH_INTERVAL` | `30` | Seconds between checks of the folder; `0` checks only at startup and on **Scan now** |
+| `CHUNK_SIZE`, `CHUNK_OVERLAP` | `1200`, `200` | Passage length and how much of the passage before it repeats, in characters |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warning` or `error` |
 | `WEB_PORT`, `SERVER_PORT` | `8080`, `8000` | Ports on the host, with Docker Compose |
-| `DB_PORT`, `OLLAMA_PORT` | `5433`, `11434` | Postgres and Ollama on the host, bound to `127.0.0.1` only |
+| `DB_PORT`, `OLLAMA_PORT` | `55432`, `11434` | Postgres and Ollama on the host, bound to `127.0.0.1` only |
 
 ### Scripts
 
 | In `server/` | |
 |---|---|
 | `make dev` | The server with reload |
-| `make test` | Tests. The integration tests run when `TEST_DATABASE_URL` points to a Postgres with pgvector, e.g. `TEST_DATABASE_URL=postgresql://rag:rag@localhost:5433/rag make test` |
+| `make test` | Tests. The integration tests are skipped without a test database |
+| `make test-db`, `make test-all` | Create the `rag_test` database in the Compose Postgres once; then run every test, the integration tests included. `TEST_DATABASE_URL` must name a database ending in `_test`, since the tests empty its tables |
 | `make lint`, `make format` | Ruff |
 | `make typecheck` | mypy, strict |
 | `make check` | All of the above |
+| `uv run python -m app.ingest` | Index the documents folder once |
 
 | In `client/` | |
 |---|---|
@@ -141,14 +178,22 @@ server/                 the API server
     migrations/       numbered SQL files and the runner that applies each once
     ollama.py         async client for the Ollama API
     status.py         checks Postgres, pgvector, Ollama and the models
-    routes/           GET /health, GET /api/status
+    documents.py      documents and passages in Postgres
+    ingest/
+      pdf.py          text out of a PDF, page by page, cleaned up
+      chunking.py     pages into passages that remember their pages
+      embeddings.py   the prefixes some embedding models expect
+      indexer.py      keeps the index in step with the folder; the watcher
+      __main__.py     python -m app.ingest
+    routes/           /health, /api/status, /api/documents
   tests/
 client/                 Folio, the web UI
   src/
     app/              theme, router, query client
     api/              typed fetch client
     components/layout sidebar, header (server status, theme toggle), footer
-    features/         pages: overview (system status, how it works), not found
+    features/         pages: overview (system status, how it works), documents,
+                      a document with its passages, not found
   nginx.conf          serves the build, proxies /api and /health to the server
 docker-compose.yml      Postgres + pgvector, Ollama, the server, the UI
 ```

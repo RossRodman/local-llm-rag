@@ -29,8 +29,15 @@ def test_reads_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
         ("ollama_url", "ollama:11434"),
         ("chat_model", ""),
         ("log_level", "verbose"),
+        ("chunk_size", "50"),
+        ("watch_interval", "-1"),
     ],
 )
 def test_rejects_bad_values(field: str, value: str) -> None:
     with pytest.raises(ValidationError, match=field):
         make_settings(**{field: value})
+
+
+def test_overlap_at_most_half_the_chunk() -> None:
+    with pytest.raises(ValidationError, match="chunk_overlap must be at most half"):
+        make_settings(chunk_size=400, chunk_overlap=201)

@@ -1,3 +1,4 @@
+import DescriptionOutlined from "@mui/icons-material/DescriptionOutlined";
 import SpaceDashboardOutlined from "@mui/icons-material/SpaceDashboardOutlined";
 import type { SvgIconComponent } from "@mui/icons-material";
 
@@ -7,4 +8,7 @@ export interface NavItem {
   icon: SvgIconComponent;
 }
 
-export const NAV_ITEMS: NavItem[] = [{ to: "/", label: "Overview", icon: SpaceDashboardOutlined }];
+export const NAV_ITEMS: NavItem[] = [
+  { to: "/", label: "Overview", icon: SpaceDashboardOutlined },
+  { to: "/documents", label: "Documents", icon: DescriptionOutlined },
+];

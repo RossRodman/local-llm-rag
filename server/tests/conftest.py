@@ -1,13 +1,15 @@
+import hashlib
 import os
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from psycopg.conninfo import conninfo_to_dict
 
 from app.config import Settings
-from app.db import DatabaseInfo
+from app.db import Database, DatabaseInfo
 from app.main import create_app
 from app.ollama import OllamaError
 
@@ -68,4 +70,42 @@ def database_url() -> str:
     url = os.environ.get("TEST_DATABASE_URL")
     if not url:
         pytest.skip("TEST_DATABASE_URL is not set")
-    return url
+    # The tests empty the tables: never point them at a database that matters.
+    name = conninfo_to_dict(url).get("dbname")
+    if not str(name).endswith("_test"):
+        pytest.fail(f"TEST_DATABASE_URL must name a database ending in _test, not {name!r}")
+    # Fail fast instead of hanging when nothing (or the wrong thing) answers.
+    return url + ("&" if "?" in url else "?") + "connect_timeout=5"
+
+
+@pytest.fixture
+async def pg(database_url: str) -> AsyncIterator[Database]:
+    """An open, migrated database with no documents in it."""
+    database = Database(database_url, max_size=4)
+    await database.open()
+    async with database.pool.connection() as conn:
+        await conn.execute("TRUNCATE documents RESTART IDENTITY CASCADE")
+    try:
+        yield database
+    finally:
+        await database.close()
+
+
+class FakeEmbedder:
+    """Deterministic 8-dimensional vectors; records what it was asked."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, list[str]]] = []
+        self.error: Exception | None = None
+
+    @property
+    def texts(self) -> list[str]:
+        return [text for _, batch in self.calls for text in batch]
+
+    async def embed(self, model: str, inputs: list[str]) -> list[list[float]]:
+        if self.error:
+            raise self.error
+        self.calls.append((model, inputs))
+        return [
+            [byte / 255 for byte in hashlib.sha256(text.encode()).digest()[:8]] for text in inputs
+        ]
