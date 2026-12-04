@@ -1,0 +1,40 @@
+# Sealed: the containers that hold your documents, the index and the models
+# have no route to the internet. Use it once the models are downloaded:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.offline.yml up -d
+#
+# Postgres, Ollama and the server are on an internal network: Docker gives it
+# no gateway, so DNS lookups and connections outside it fail. Only nginx is also
+# on a second network, to publish Folio on 127.0.0.1:8080; it serves the built
+# UI and passes /api to the server. The API, Postgres and Ollama are not
+# published on the host in this mode: use http://localhost:8080/api/...
+#
+# scripts/offline-check.sh starts this, proves there is no way out, and asks a question.
+
+services:
+  db:
+    networks: [sealed]
+    ports: !reset []
+
+  ollama:
+    networks: [sealed]
+    ports: !reset []
+
+  server:
+    networks: [sealed]
+    ports: !reset []
+
+  # Downloading needs the internet: not started in this mode.
+  models:
+    profiles: [download]
+    networks: [sealed]
+
+  client:
+    networks: [sealed, web]
+    ports: !override
+      - "127.0.0.1:${WEB_PORT:-8080}:80"
+
+networks:
+  sealed:
+    internal: true
+  web: {}

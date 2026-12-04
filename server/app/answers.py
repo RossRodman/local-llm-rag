@@ -187,11 +187,13 @@ class Answerer:
         self._context_tokens = context_tokens
         self._temperature = temperature
 
-    async def ask(self, question: str) -> AsyncIterator[AnswerEvent]:
+    async def ask(self, question: str, *, model: str | None = None) -> AsyncIterator[AnswerEvent]:
         """The sources first, then the answer piece by piece, then the checked result.
 
-        Ends with an ErrorEvent instead when Ollama or the search fails.
+        `model` answers instead of the configured chat model. Ends with an
+        ErrorEvent instead when Ollama or the search fails.
         """
+        model = model or self.chat_model
         started = time.perf_counter()
 
         def ms() -> int:
@@ -212,7 +214,7 @@ class Answerer:
 
         if not sources:
             yield TokenEvent(text=NO_DOCUMENTS)
-            yield self._done(NO_DOCUMENTS, sources, None, retrieval_ms, None, ms(), True)
+            yield _done(model, NO_DOCUMENTS, sources, None, retrieval_ms, None, ms(), True)
             return
 
         parts: list[str] = []
@@ -222,7 +224,7 @@ class Answerer:
         try:
             async with contextlib.aclosing(
                 self._ollama.chat(
-                    self.chat_model,
+                    model,
                     messages,
                     context_tokens=self._context_tokens,
                     temperature=self._temperature,
@@ -237,14 +239,14 @@ class Answerer:
                     stats = chunk.stats or stats
         except OllamaError as error:
             log.warning("The chat model failed: %s", error)
-            yield ErrorEvent(message=explain(error, self.chat_model))
+            yield ErrorEvent(message=explain(error, model))
             return
 
         answer = "".join(parts).strip()
-        done = self._done(answer, sources, stats, retrieval_ms, first_token_ms, ms(), None)
+        done = _done(model, answer, sources, stats, retrieval_ms, first_token_ms, ms(), None)
         log.info(
             "Answered with %s in %d ms: %d sources, cited %s%s",
-            self.chat_model,
+            model,
             done.timings.total_ms,
             len(sources),
             done.citations or "none",
@@ -264,33 +266,34 @@ class Answerer:
             limit=self._passages,
         )
 
-    def _done(
-        self,
-        answer: str,
-        sources: Sequence[Source],
-        stats: ChatStats | None,
-        retrieval_ms: int,
-        first_token_ms: int | None,
-        total_ms: int,
-        not_found: bool | None,
-    ) -> DoneEvent:
-        valid, invalid = check_citations(answer, len(sources))
-        return DoneEvent(
-            answer=answer,
-            model=self.chat_model,
-            citations=valid,
-            invalid_citations=invalid,
-            not_found=is_not_found(answer) if not_found is None else not_found,
-            timings=Timings(
-                retrieval_ms=retrieval_ms,
-                first_token_ms=first_token_ms,
-                total_ms=total_ms,
-                prompt_tokens=stats.prompt_tokens if stats else None,
-                answer_tokens=stats.answer_tokens if stats else None,
-                tokens_per_second=(
-                    round(stats.answer_tokens / stats.answer_seconds, 1)
-                    if stats and stats.answer_seconds > 0
-                    else None
-                ),
+
+def _done(
+    model: str,
+    answer: str,
+    sources: Sequence[Source],
+    stats: ChatStats | None,
+    retrieval_ms: int,
+    first_token_ms: int | None,
+    total_ms: int,
+    not_found: bool | None,
+) -> DoneEvent:
+    valid, invalid = check_citations(answer, len(sources))
+    return DoneEvent(
+        answer=answer,
+        model=model,
+        citations=valid,
+        invalid_citations=invalid,
+        not_found=is_not_found(answer) if not_found is None else not_found,
+        timings=Timings(
+            retrieval_ms=retrieval_ms,
+            first_token_ms=first_token_ms,
+            total_ms=total_ms,
+            prompt_tokens=stats.prompt_tokens if stats else None,
+            answer_tokens=stats.answer_tokens if stats else None,
+            tokens_per_second=(
+                round(stats.answer_tokens / stats.answer_seconds, 1)
+                if stats and stats.answer_seconds > 0
+                else None
             ),
-        )
+        ),
+    )

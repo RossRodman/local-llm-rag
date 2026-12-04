@@ -1,7 +1,7 @@
 import SendRounded from "@mui/icons-material/SendRounded";
 import StopRounded from "@mui/icons-material/StopRounded";
 import { Button, Card, InputBase, Stack, Typography } from "@mui/material";
-import { useState, type FormEvent, type KeyboardEvent } from "react";
+import { useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 
 export const MAX_QUESTION_LENGTH = 2000;
 
@@ -9,9 +9,10 @@ interface QuestionFormProps {
   busy: boolean;
   onAsk: (question: string) => void;
   onStop: () => void;
+  controls?: ReactNode;
 }
 
-export function QuestionForm({ busy, onAsk, onStop }: QuestionFormProps) {
+export function QuestionForm({ busy, onAsk, onStop, controls }: QuestionFormProps) {
   const [question, setQuestion] = useState("");
   const trimmed = question.trim();
 
@@ -48,6 +49,7 @@ export function QuestionForm({ busy, onAsk, onStop }: QuestionFormProps) {
         <Typography variant="caption" sx={{ color: "text.disabled", flex: 1 }}>
           Enter to ask · Shift+Enter for a new line
         </Typography>
+        {controls}
         {busy ? (
           <Button variant="outlined" color="inherit" startIcon={<StopRounded />} onClick={onStop}>
             Stop

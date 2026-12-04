@@ -3,7 +3,15 @@ import json
 import httpx
 import pytest
 
-from app.ollama import ChatChunk, ChatMessage, ChatStats, Ollama, OllamaError, model_ref
+from app.ollama import (
+    ChatChunk,
+    ChatMessage,
+    ChatStats,
+    ModelInfo,
+    Ollama,
+    OllamaError,
+    model_ref,
+)
 
 
 def ollama_answering(handler: httpx.MockTransport) -> Ollama:
@@ -39,6 +47,51 @@ async def test_version_and_models() -> None:
     assert await ollama.version() == "0.13.0"
     assert await ollama.installed_models() == {"llama3.2:3b", "nomic-embed-text:latest"}
     await ollama.aclose()
+
+
+async def test_list_models() -> None:
+    tags = {
+        "models": [
+            {
+                "name": "qwen2.5:7b",
+                "size": 4_683_087_332,
+                "details": {
+                    "family": "qwen2",
+                    "parameter_size": "7.6B",
+                    "quantization_level": "Q4_K_M",
+                },
+                "capabilities": ["completion", "tools"],
+            },
+            {
+                "name": "nomic-embed-text:latest",
+                "size": 274_302_450,
+                "details": {"family": "nomic-bert", "parameter_size": "137M"},
+                "capabilities": ["embedding"],
+            },
+            # An older Ollama: no capabilities, so the family decides.
+            {"name": "mxbai-embed-large", "details": {"family": "bert"}},
+            {"name": "llama3.2:3b", "details": {"family": "llama"}},
+        ]
+    }
+    ollama = ollama_answering(httpx.MockTransport(lambda _: httpx.Response(200, json=tags)))
+
+    models = await ollama.list_models()
+
+    assert [model.name for model in models] == [
+        "llama3.2:3b",
+        "mxbai-embed-large:latest",
+        "nomic-embed-text:latest",
+        "qwen2.5:7b",
+    ]
+    assert [model.chats for model in models] == [True, False, False, True]
+    assert models[3] == ModelInfo(
+        name="qwen2.5:7b",
+        family="qwen2",
+        parameter_size="7.6B",
+        quantization="Q4_K_M",
+        size_bytes=4_683_087_332,
+        capabilities=frozenset({"completion", "tools"}),
+    )
 
 
 async def test_unreachable() -> None:

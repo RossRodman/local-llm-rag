@@ -56,9 +56,7 @@ describe("App", () => {
     expect(await screen.findByText("Not ready yet: 1 of 4 parts need attention.")).toBeVisible();
     const model = screen.getByRole("listitem", { name: "Embedding model" });
     expect(within(model).getByText("Not downloaded")).toBeInTheDocument();
-    expect(
-      within(model).getByText("docker compose exec ollama ollama pull nomic-embed-text"),
-    ).toBeInTheDocument();
+    expect(within(model).getByText("docker compose run --rm models")).toBeInTheDocument();
   });
 
   it("says when the API server can't be reached", async () => {

@@ -63,7 +63,7 @@ describe("statusItems", () => {
 
     expect(items[2]).toMatchObject({
       state: "missing",
-      hint: { command: "docker compose exec ollama ollama pull qwen3:8b" },
+      hint: { command: "docker compose run --rm models" },
     });
     expect(items[3]).toMatchObject({ state: "unknown" });
     expect(items[3]).not.toHaveProperty("hint");
