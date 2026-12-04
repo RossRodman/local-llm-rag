@@ -78,9 +78,50 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Validate compose file
-        run: docker compose config --quiet
+      - name: Validate compose files
+        run: |
+          docker compose config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.offline.yml config --quiet
       - name: Build server image
         run: docker build -t local-llm-rag-server server
       - name: Build client image
         run: docker build -t local-llm-rag-client client
+
+  offline:
+    name: Offline
+    runs-on: ubuntu-latest
+    needs: [server, docker]
+    timeout-minutes: 30
+    env:
+      # Small enough for a CI runner's CPU and memory.
+      CHAT_MODEL: qwen2.5:0.5b
+      CHAT_CONTEXT: 4096
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: A PDF to ask about
+        working-directory: server
+        run: |
+          uv run python - <<'PY'
+          from pathlib import Path
+          from tests.pdfs import write_pdf
+
+          write_pdf(
+              Path("../documents/handbook.pdf"),
+              [
+                  "Staff handbook. Lunch is served from 12:30 to 13:30 in the canteen"
+                  " on the second floor. The office opens at 8:00.",
+                  "Parking spaces are assigned by the office manager.",
+              ],
+              title="Staff handbook",
+          )
+          PY
+      - name: Download the models, online
+        run: |
+          docker compose up -d --build db ollama
+          docker compose run --rm models
+      - name: Run sealed, prove there is no way out, and ask
+        run: QUESTION="When is lunch served?" EXPECT="12:30" scripts/offline-check.sh
+      - name: Logs
+        if: failure()
+        run: docker compose -f docker-compose.yml -f docker-compose.offline.yml logs --tail 200

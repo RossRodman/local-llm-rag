@@ -20,7 +20,7 @@ export function AskReadiness() {
           The chat model <b>{chat.name}</b> isn't downloaded, so questions can't be answered. With
           internet, once:{" "}
           <Box component="code" sx={Styled.Mono}>
-            docker compose exec ollama ollama pull {chat.name}
+            docker compose run --rm models
           </Box>
         </Alert>
       )}

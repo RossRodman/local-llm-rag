@@ -82,6 +82,21 @@ export interface DocumentList {
   indexer: IndexerState;
 }
 
+export interface InstalledModel {
+  name: string;
+  family: string | null;
+  parameter_size: string | null;
+  quantization: string | null;
+  size_bytes: number;
+  chat: boolean;
+}
+
+export interface ModelList {
+  chat_model: string;
+  embed_model: string;
+  models: InstalledModel[];
+}
+
 export interface Source {
   n: number;
   chunk_id: number;
@@ -192,12 +207,12 @@ export async function readNdjson(
 async function ask(
   question: string,
   onEvent: (event: AnswerEvent) => void,
-  signal?: AbortSignal,
+  { signal, model }: { signal?: AbortSignal; model?: string } = {},
 ): Promise<void> {
   const response = await fetch("/api/ask", {
     method: "POST",
     headers: { Accept: "application/x-ndjson", "Content-Type": "application/json" },
-    body: JSON.stringify({ question }),
+    body: JSON.stringify(model ? { question, model } : { question }),
     signal,
   });
 
@@ -227,5 +242,6 @@ export const api = {
       signal,
     }),
   syncDocuments: () => request<IndexerState>("/api/documents/sync", { method: "POST" }),
+  models: (signal?: AbortSignal) => request<ModelList>("/api/models", { signal }),
   ask,
 };

@@ -55,7 +55,7 @@ function modelItem(model: Model): StatusItem {
     state: "missing",
     hint: {
       text: "Download it once, with internet:",
-      command: `docker compose exec ollama ollama pull ${model.name}`,
+      command: "docker compose run --rm models",
     },
   };
 }

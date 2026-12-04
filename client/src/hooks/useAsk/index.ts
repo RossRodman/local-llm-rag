@@ -2,12 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { type AnswerEvent, type AnswerResult, api, type Source } from "@/api";
 
-export type ExchangeStatus =
-  | "searching"
-  | "answering"
-  | "done"
-  | "stopped"
-  | "error";
+export type ExchangeStatus = "searching" | "answering" | "done" | "stopped" | "error";
 
 export interface Exchange {
   id: number;
@@ -40,19 +35,14 @@ export function useAsk() {
   const controller = useRef<AbortController | null>(null);
   const nextId = useRef(1);
 
-  const update = useCallback(
-    (id: number, change: (exchange: Exchange) => Exchange) => {
-      setExchanges((current) =>
-        current.map((item) => (item.id === id ? change(item) : item))
-      );
-    },
-    [],
-  );
+  const update = useCallback((id: number, change: (exchange: Exchange) => Exchange) => {
+    setExchanges((current) => current.map((item) => (item.id === id ? change(item) : item)));
+  }, []);
 
   const stop = useCallback(() => controller.current?.abort(), []);
 
   const ask = useCallback(
-    async (question: string) => {
+    async (question: string, model?: string) => {
       controller.current?.abort();
       const abort = new AbortController();
       controller.current = abort;
@@ -72,30 +62,25 @@ export function useAsk() {
       ]);
 
       try {
-        await api.ask(
-          question,
-          (event) => update(id, (item) => applyEvent(item, event)),
-          abort.signal,
-        );
+        await api.ask(question, (event) => update(id, (item) => applyEvent(item, event)), {
+          signal: abort.signal,
+          model,
+        });
 
-        update(
-          id,
-          (item) =>
-            item.status === "done" || item.status === "error"
-              ? item
-              : {
+        update(id, (item) =>
+          item.status === "done" || item.status === "error"
+            ? item
+            : {
                 ...item,
                 status: "error",
                 error: "The answer was cut off; try again",
               },
         );
       } catch (error) {
-        update(
-          id,
-          (item) =>
-            abort.signal.aborted
-              ? { ...item, status: "stopped" }
-              : { ...item, status: "error", error: (error as Error).message },
+        update(id, (item) =>
+          abort.signal.aborted
+            ? { ...item, status: "stopped" }
+            : { ...item, status: "error", error: (error as Error).message },
         );
       } finally {
         if (controller.current === abort) controller.current = null;
@@ -106,9 +91,7 @@ export function useAsk() {
 
   useEffect(() => () => controller.current?.abort(), []);
 
-  const busy = exchanges.some((item) =>
-    item.status === "searching" || item.status === "answering"
-  );
+  const busy = exchanges.some((item) => item.status === "searching" || item.status === "answering");
 
   return { exchanges, ask, stop, busy, clear: () => setExchanges([]) };
 }

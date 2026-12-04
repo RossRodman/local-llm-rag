@@ -57,14 +57,13 @@ docker compose up -d --build
 | **Folio** (web UI) | http://localhost:8080 |
 | **API server** | http://localhost:8000 (interactive docs at `/docs`) |
 
-The models are downloaded once, with internet. Folio's Overview shows what is missing and the command for it:
+The first `up` needs the internet once: the `models` service downloads the chat model and the embedding model (about 2.3 GB for the defaults), then exits. They are stored in the `ollama` volume, so they survive restarts and rebuilds, and a model that is already there is not checked again. Follow the download with `docker compose logs -f models`; Folio's Overview shows each model as missing until it is done.
+
+After changing `CHAT_MODEL` or `EMBED_MODEL`, download the new one the same way:
 
 ```bash
-docker compose exec ollama ollama pull llama3.2:3b
-docker compose exec ollama ollama pull nomic-embed-text
+docker compose run --rm models
 ```
-
-They are stored in the `ollama` volume, so they survive restarts and rebuilds.
 
 Check that it is up:
 
@@ -145,9 +144,62 @@ Without `"stream": false`, the answer streams as newline-delimited JSON: a `sour
 
 | API | |
 |---|---|
-| `POST /api/ask` | `{"question": "...", "stream": true}`: the answer with its sources and citations |
+| `POST /api/ask` | `{"question": "...", "stream": true, "model": null}`: the answer with its sources and citations |
+| `GET /api/models` | The downloaded models: which chat, which embed, their size and quantization |
 
 The model needs memory for its weights and for its context window: about 3 GB for `llama3.2:3b` with the default `CHAT_CONTEXT=8192`. If Ollama's process is killed while answering, the model ran out of memory: give Docker more memory, lower `CHAT_CONTEXT`, or pick a smaller model.
+
+### Offline
+
+Once the models are downloaded, nothing in the stack needs the internet: the documents, the index, the models and the UI (its fonts included) are all local, and nothing is sent anywhere. Unplug the cable and it keeps answering.
+
+To make sure of it, run the stack **sealed**:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.offline.yml up -d
+```
+
+Postgres, Ollama and the server are then on an [internal Docker network](https://docs.docker.com/reference/compose-file/networks/#internal): it has no gateway, so a DNS lookup or a connection to anything outside it fails. Only nginx is also on a second network, to publish Folio on `127.0.0.1:8080`, and it serves the built UI and passes `/api` to the server. In this mode the API is at http://localhost:8080/api (Postgres, Ollama and port 8000 are not published), and the `models` service doesn't start, since downloading needs the internet.
+
+**The check**: `scripts/offline-check.sh` starts the sealed stack and proves it:
+
+```text
+No way out
+  ✓ server: DNS lookups of internet names fail
+  ✓ server: connections to internet addresses fail
+  ✓ db: connections to internet addresses fail
+  ✓ ollama: the model registry is unreachable
+  ✓ browser: Folio's scripts, styles and fonts all come from nginx, nothing from another site
+
+Models
+  ✓ Postgres, Ollama and both models are ready, offline
+
+Indexing ./documents
+  ✓ 2 documents indexed
+
+Asking: What is this document about?
+  ...
+```
+
+Then it asks the question through nginx and prints the answer with the passages it cites. It passes when there is an answer, from passages it found, with no citation naming a passage it wasn't given, and, with `EXPECT`, containing that text. The same probes succeed against the usual stack, so a pass means the network is sealed, not that the probe is broken. CI runs the whole check on every push: it downloads `qwen2.5:0.5b` and `nomic-embed-text` online, makes a PDF, then runs the check sealed (`QUESTION="When is lunch served?" EXPECT="12:30"`). Run it on your own documents with `QUESTION="..." scripts/offline-check.sh`; go back to the usual stack with `docker compose up -d`.
+
+### Models: Llama or Qwen
+
+`CHAT_MODEL` answers by default; `EMBED_MODEL` embeds. Any [Ollama model](https://ollama.com/library) works. Chat models that do well here:
+
+| | Llama | Qwen |
+|---|---|---|
+| **Small** | `llama3.2:1b` (1.3 GB) | `qwen2.5:1.5b` (1.0 GB) |
+| **Default size** | `llama3.2:3b` (2.0 GB, the default) | `qwen2.5:3b` (1.9 GB) |
+| **Larger** | `llama3.1:8b` (4.9 GB) | `qwen2.5:7b` (4.7 GB), `qwen2.5:14b` (9.0 GB) |
+
+Qwen 2.5 is also strong in languages other than English. Any number of chat models can be downloaded side by side:
+
+```bash
+docker compose exec ollama ollama pull qwen2.5:7b
+```
+
+Then the **Model** menu on the Ask page picks which one answers, per question (it remembers the choice), and each answer says which model wrote it, so the same question can be compared across models. Through the API, pass `"model": "qwen2.5:7b"` to `/api/ask`; `GET /api/models` lists what is downloaded. The passages don't depend on the chat model, so switching needs no re-indexing; changing `EMBED_MODEL` does re-index everything.
 
 ### Without Docker
 
@@ -168,7 +220,7 @@ On a Mac, Ollama in Docker runs on the CPU only. The [Ollama app](https://ollama
 
 | Variable | Default | |
 |---|---|---|
-| `CHAT_MODEL` | `llama3.2:3b` | The Ollama model that answers |
+| `CHAT_MODEL` | `llama3.2:3b` | The Ollama model that answers, unless a question picks another |
 | `EMBED_MODEL` | `nomic-embed-text` | The Ollama model that embeds passages and questions |
 | `DATABASE_URL` | `postgresql://rag:rag@localhost:55432/rag` | Postgres with pgvector (set for you in Docker) |
 | `OLLAMA_URL` | `http://localhost:11434` | The Ollama server (set for you in Docker) |
@@ -224,7 +276,7 @@ server/                 the API server
       embeddings.py   the prefixes some embedding models expect
       indexer.py      keeps the index in step with the folder; the watcher
       __main__.py     python -m app.ingest
-    routes/           /health, /api/status, /api/documents, /api/ask
+    routes/           /health, /api/status, /api/documents, /api/ask, /api/models
   tests/
 client/                 Folio, the web UI
   src/
@@ -235,5 +287,8 @@ client/                 Folio, the web UI
                       answers with linked citations and sources), documents,
                       a document with its passages, not found
   nginx.conf          serves the build, proxies /api and /health to the server
-docker-compose.yml      Postgres + pgvector, Ollama, the server, the UI
+scripts/
+  offline-check.sh      proves the sealed stack has no way out, and still answers
+docker-compose.yml      Postgres + pgvector, Ollama, the models download, the server, the UI
+docker-compose.offline.yml   the sealed mode: an internal network, no route out
 ```

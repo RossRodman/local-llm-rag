@@ -18,6 +18,26 @@ def model_ref(name: str) -> str:
 
 
 @dataclass(frozen=True)
+class ModelInfo:
+    """A downloaded model, as Ollama describes it."""
+
+    name: str  # <name>:<tag>
+    family: str | None
+    parameter_size: str | None  # "3.2B"
+    quantization: str | None  # "Q4_K_M"
+    size_bytes: int
+    # "completion" for a model that writes text, "embedding" for one that embeds.
+    capabilities: frozenset[str]
+
+    @property
+    def chats(self) -> bool:
+        if self.capabilities:
+            return "completion" in self.capabilities
+        # Older Ollama doesn't list capabilities; embedding models are BERTs.
+        return "bert" not in (self.family or "") and "embed" not in self.name
+
+
+@dataclass(frozen=True)
 class ChatMessage:
     role: str  # system, user or assistant
     content: str
@@ -69,15 +89,20 @@ class Ollama:
 
     async def installed_models(self) -> set[str]:
         """The models that are downloaded, as `<name>:<tag>`."""
+        return {model.name for model in await self.list_models()}
+
+    async def list_models(self) -> list[ModelInfo]:
+        """The downloaded models, by name."""
         body = await self._get("/api/tags")
         models = body.get("models")
         if not isinstance(models, list):
             raise OllamaError("Ollama did not list its models")
-        return {
-            model_ref(model["name"])
+        found = [
+            _model_info(model)
             for model in models
             if isinstance(model, dict) and isinstance(model.get("name"), str)
-        }
+        ]
+        return sorted(found, key=lambda model: model.name)
 
     async def embed(self, model: str, inputs: list[str]) -> list[list[float]]:
         """One embedding per input, in the same order."""
@@ -139,6 +164,31 @@ class Ollama:
         if not isinstance(body, dict):
             raise OllamaError("Ollama sent an unexpected response")
         return body
+
+
+def _model_info(model: dict[str, Any]) -> ModelInfo:
+    details = model.get("details")
+    details = details if isinstance(details, dict) else {}
+
+    def text(key: str) -> str | None:
+        value = details.get(key)
+        return value if isinstance(value, str) and value else None
+
+    listed = model.get("capabilities")
+    capabilities = (
+        frozenset(c for c in listed if isinstance(c, str))
+        if isinstance(listed, list)
+        else frozenset[str]()
+    )
+    size = model.get("size")
+    return ModelInfo(
+        name=model_ref(model["name"]),
+        family=text("family"),
+        parameter_size=text("parameter_size"),
+        quantization=text("quantization_level"),
+        size_bytes=size if isinstance(size, int) else 0,
+        capabilities=capabilities,
+    )
 
 
 def _chat_chunk(line: str) -> ChatChunk:

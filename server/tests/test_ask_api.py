@@ -47,7 +47,13 @@ async def client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
 
 
 async def ask_streaming(client: httpx.AsyncClient, question: str) -> list[dict[str, Any]]:
-    async with client.stream("POST", "/api/ask", json={"question": question}) as response:
+    return await ask_streaming_with(client, {"question": question})
+
+
+async def ask_streaming_with(
+    client: httpx.AsyncClient, body: dict[str, Any]
+) -> list[dict[str, Any]]:
+    async with client.stream("POST", "/api/ask", json=body) as response:
         assert response.status_code == 200
         assert response.headers["content-type"] == "application/x-ndjson"
         assert response.headers["x-accel-buffering"] == "no"
@@ -112,3 +118,44 @@ async def test_bad_questions(client: httpx.AsyncClient, question: str) -> None:
     response = await client.post("/api/ask", json={"question": question})
 
     assert response.status_code == 422
+
+
+async def test_another_downloaded_model_answers(
+    client: httpx.AsyncClient, model: ChatOllama
+) -> None:
+    model.models.add("qwen2.5:7b")
+
+    response = await client.post(
+        "/api/ask", json={"question": "When is lunch?", "stream": False, "model": "qwen2.5:7b"}
+    )
+
+    assert response.status_code == 200
+    assert response.json()["model"] == "qwen2.5:7b"
+    assert model.chat_models == ["qwen2.5:7b"]
+
+
+async def test_the_default_model_needs_no_check(
+    client: httpx.AsyncClient, model: ChatOllama
+) -> None:
+    model.up = False  # listing the models would fail
+
+    events = await ask_streaming_with(client, {"question": "Lunch?", "model": "llama3.2:3b"})
+
+    assert events[-1]["model"] == "llama3.2:3b"
+
+
+@pytest.mark.parametrize(
+    ("name", "detail"),
+    [
+        ("qwen2.5:7b", "The model qwen2.5:7b isn't downloaded"),
+        (
+            "nomic-embed-text",
+            "nomic-embed-text:latest is an embedding model; it can't write answers",
+        ),
+    ],
+)
+async def test_models_that_cant_answer(client: httpx.AsyncClient, name: str, detail: str) -> None:
+    response = await client.post("/api/ask", json={"question": "Lunch?", "model": name})
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": detail}

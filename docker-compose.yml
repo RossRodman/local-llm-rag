@@ -2,6 +2,11 @@
 #
 #   cp .env.example .env    # optional: pick the models and ports
 #   docker compose up -d --build
+#
+# The first time, with internet: the models service downloads the two models.
+# After that, nothing here needs the internet. To run sealed, with no route out:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.offline.yml up -d
 
 name: local-llm-rag
 
@@ -39,6 +44,30 @@ services:
       retries: 6
       start_period: 5s
     restart: unless-stopped
+
+  # Downloads the models once, then exits. A model that is already downloaded
+  # is not checked again, so this needs no internet after the first time.
+  # Download them again (or after changing CHAT_MODEL): docker compose run --rm models
+  models:
+    image: ollama/ollama:latest
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        for model in "$$CHAT_MODEL" "$$EMBED_MODEL"; do
+          if ollama show "$$model" > /dev/null 2>&1; then
+            echo "$$model is already downloaded"
+          else
+            echo "Downloading $$model" && ollama pull "$$model" || exit 1
+          fi
+        done
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      CHAT_MODEL: ${CHAT_MODEL:-llama3.2:3b}
+      EMBED_MODEL: ${EMBED_MODEL:-nomic-embed-text}
+    depends_on:
+      ollama:
+        condition: service_healthy
+    restart: "no"
 
   server:
     build: ./server

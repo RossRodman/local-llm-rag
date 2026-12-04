@@ -16,7 +16,7 @@ from app.config import Settings, get_settings
 from app.db import Database
 from app.ingest.indexer import Indexer
 from app.ollama import Ollama
-from app.routes import ask, documents, health, status
+from app.routes import ask, documents, health, models, status
 from app.status import DatabaseProbe, OllamaProbe
 
 log = logging.getLogger("app")
@@ -116,4 +116,5 @@ def create_app(
     app.include_router(status.router)
     app.include_router(documents.router)
     app.include_router(ask.router)
+    app.include_router(models.router)
     return app

@@ -11,7 +11,7 @@ from psycopg.conninfo import conninfo_to_dict
 from app.config import Settings
 from app.db import Database, DatabaseInfo
 from app.main import create_app
-from app.ollama import ChatChunk, ChatMessage, ChatStats, OllamaError
+from app.ollama import ChatChunk, ChatMessage, ChatStats, ModelInfo, OllamaError, model_ref
 
 
 @dataclass
@@ -40,6 +40,21 @@ class FakeOllama:
         if not self.up:
             raise OllamaError("Ollama is unreachable")
         return self.models
+
+    async def list_models(self) -> list[ModelInfo]:
+        if not self.up:
+            raise OllamaError("Ollama is unreachable")
+        return [
+            ModelInfo(
+                name=model_ref(name),
+                family=None,
+                parameter_size="3B",
+                quantization="Q4_K_M",
+                size_bytes=2_000_000_000,
+                capabilities=frozenset({"embedding" if "embed" in name else "completion"}),
+            )
+            for name in sorted(self.models)
+        ]
 
 
 def make_settings(**overrides: Any) -> Settings:
@@ -119,6 +134,7 @@ class FakeChat(FakeEmbedder):
         self.reply = reply
         self.chat_error: Exception | None = None
         self.chats: list[list[ChatMessage]] = []
+        self.chat_models: list[str] = []
 
     async def chat(
         self,
@@ -129,6 +145,7 @@ class FakeChat(FakeEmbedder):
         temperature: float,
     ) -> AsyncGenerator[ChatChunk]:
         self.chats.append(list(messages))
+        self.chat_models.append(model)
         for start in range(0, len(self.reply), 5):
             yield ChatChunk(self.reply[start : start + 5])
             if self.chat_error:
