@@ -11,11 +11,12 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from app.answers import Answerer
 from app.config import Settings, get_settings
 from app.db import Database
 from app.ingest.indexer import Indexer
 from app.ollama import Ollama
-from app.routes import documents, health, status
+from app.routes import ask, documents, health, status
 from app.status import DatabaseProbe, OllamaProbe
 
 log = logging.getLogger("app")
@@ -50,7 +51,8 @@ def create_app(
 
     Without `db` and `ollama` they are made from the settings, and the database is
     connected and migrated at startup. Tests pass their own, already open. With a
-    real `Database`, the indexer watches the documents folder unless `watch` is off.
+    real `Database`, questions are answered, and the indexer watches the documents
+    folder unless `watch` is off.
     """
     settings = settings or get_settings()
     _configure_logging(settings.log_level)
@@ -78,6 +80,16 @@ def create_app(
                     batch_size=settings.embed_batch_size,
                     watch_interval=settings.watch_interval,
                 )
+                app.state.answerer = Answerer(
+                    app.state.db.pool,
+                    app.state.ollama,
+                    chat_model=settings.chat_model,
+                    embed_model=settings.embed_model,
+                    index_version=app.state.indexer.index_version,
+                    passages=settings.answer_passages,
+                    context_tokens=settings.chat_context,
+                    temperature=settings.chat_temperature,
+                )
                 if watch:
                     watcher = asyncio.create_task(app.state.indexer.watch(), name="indexer")
             try:
@@ -103,4 +115,5 @@ def create_app(
     app.include_router(health.router)
     app.include_router(status.router)
     app.include_router(documents.router)
+    app.include_router(ask.router)
     return app

@@ -1,6 +1,6 @@
 import hashlib
 import os
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncGenerator, AsyncIterator, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -11,7 +11,7 @@ from psycopg.conninfo import conninfo_to_dict
 from app.config import Settings
 from app.db import Database, DatabaseInfo
 from app.main import create_app
-from app.ollama import OllamaError
+from app.ollama import ChatChunk, ChatMessage, ChatStats, OllamaError
 
 
 @dataclass
@@ -109,3 +109,37 @@ class FakeEmbedder:
         return [
             [byte / 255 for byte in hashlib.sha256(text.encode()).digest()[:8]] for text in inputs
         ]
+
+
+class FakeChat(FakeEmbedder):
+    """Embeds like FakeEmbedder and answers with `reply`, a few characters at a time."""
+
+    def __init__(self, reply: str = "Lunch is from noon to one [1].") -> None:
+        super().__init__()
+        self.reply = reply
+        self.chat_error: Exception | None = None
+        self.chats: list[list[ChatMessage]] = []
+
+    async def chat(
+        self,
+        model: str,
+        messages: Sequence[ChatMessage],
+        *,
+        context_tokens: int,
+        temperature: float,
+    ) -> AsyncGenerator[ChatChunk]:
+        self.chats.append(list(messages))
+        for start in range(0, len(self.reply), 5):
+            yield ChatChunk(self.reply[start : start + 5])
+            if self.chat_error:
+                raise self.chat_error
+        yield ChatChunk(
+            "",
+            ChatStats(
+                prompt_tokens=100,
+                answer_tokens=10,
+                prompt_seconds=1.0,
+                answer_seconds=0.5,
+                load_seconds=0.0,
+            ),
+        )

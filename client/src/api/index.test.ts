@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { api, ApiError, describeError } from "@/api";
-import { mockApi } from "@/test/utils";
+import { api, ApiError, describeError, type AnswerEvent } from "@/api";
+import { mockApi, ndjsonResponse } from "@/test/utils";
 
 describe("describeError", () => {
   it("reads the server's error message", () => {
@@ -37,5 +37,29 @@ describe("api", () => {
   it("falls back to the method, path and status", async () => {
     mockApi({ "GET /health": new Response("Bad gateway", { status: 502 }) });
     await expect(api.health()).rejects.toThrow("GET /health failed (502)");
+  });
+});
+
+describe("api.ask", () => {
+  it("passes on each event as it arrives, even when lines are cut in pieces", async () => {
+    const events: AnswerEvent[] = [
+      { type: "sources", sources: [] },
+      { type: "token", text: "Noon " },
+      { type: "token", text: "[1]." },
+      { type: "error", message: "Ollama: out of memory" },
+    ];
+    const calls = mockApi({ "POST /api/ask": () => ndjsonResponse(events, 5) });
+
+    const received: AnswerEvent[] = [];
+    await api.ask("When is lunch?", (event) => received.push(event));
+
+    expect(received).toEqual(events);
+    expect(calls).toEqual([{ key: "POST /api/ask", body: { question: "When is lunch?" } }]);
+  });
+
+  it("throws the server's message when the question is refused", async () => {
+    mockApi({ "POST /api/ask": Response.json({ detail: "Too long" }, { status: 422 }) });
+
+    await expect(api.ask("?", () => undefined)).rejects.toThrow("Too long");
   });
 });

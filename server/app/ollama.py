@@ -1,5 +1,8 @@
 """A small async client for the Ollama HTTP API."""
 
+import json
+from collections.abc import AsyncGenerator, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 import httpx
@@ -12,6 +15,35 @@ class OllamaError(Exception):
 def model_ref(name: str) -> str:
     """Ollama names a model without a tag as `<name>:latest`."""
     return name if ":" in name.rsplit("/", 1)[-1] else f"{name}:latest"
+
+
+@dataclass(frozen=True)
+class ChatMessage:
+    role: str  # system, user or assistant
+    content: str
+
+
+@dataclass(frozen=True)
+class ChatStats:
+    """What Ollama reports when an answer is complete."""
+
+    prompt_tokens: int
+    answer_tokens: int
+    # Seconds spent reading the prompt and writing the answer, without the model load.
+    prompt_seconds: float
+    answer_seconds: float
+    load_seconds: float
+
+
+@dataclass(frozen=True)
+class ChatChunk:
+    text: str
+    stats: ChatStats | None = None  # on the last chunk only
+
+
+# Reading the prompt can take a while on a CPU before the first token comes back,
+# and the model may have to be loaded first.
+_CHAT_TIMEOUT = httpx.Timeout(10.0, read=600.0)
 
 
 class Ollama:
@@ -57,6 +89,38 @@ class Ollama:
             raise OllamaError("Ollama did not return one embedding per input")
         return embeddings
 
+    async def chat(
+        self,
+        model: str,
+        messages: Sequence[ChatMessage],
+        *,
+        context_tokens: int,
+        temperature: float,
+    ) -> AsyncGenerator[ChatChunk]:
+        """Stream an answer, piece by piece. The last chunk carries the stats.
+
+        Closing the iterator early closes the connection, which stops Ollama
+        writing the rest of the answer.
+        """
+        payload = {
+            "model": model,
+            "messages": [{"role": m.role, "content": m.content} for m in messages],
+            "stream": True,
+            "options": {"num_ctx": context_tokens, "temperature": temperature},
+        }
+        try:
+            async with self._client.stream(
+                "POST", "/api/chat", json=payload, timeout=_CHAT_TIMEOUT
+            ) as response:
+                if response.is_error:
+                    await response.aread()
+                    raise OllamaError(_describe(response))
+                async for line in response.aiter_lines():
+                    if line.strip():
+                        yield _chat_chunk(line)
+        except httpx.HTTPError as error:
+            raise OllamaError(f"Ollama is unreachable at {self._client.base_url}") from error
+
     async def _get(self, path: str) -> dict[str, Any]:
         return await self._request("GET", path)
 
@@ -75,6 +139,43 @@ class Ollama:
         if not isinstance(body, dict):
             raise OllamaError("Ollama sent an unexpected response")
         return body
+
+
+def _chat_chunk(line: str) -> ChatChunk:
+    try:
+        body = json.loads(line)
+    except ValueError as error:
+        raise OllamaError("Ollama sent a response that is not JSON") from error
+    if not isinstance(body, dict):
+        raise OllamaError("Ollama sent an unexpected response")
+    if isinstance(body.get("error"), str):
+        raise OllamaError(f"Ollama: {body['error']}")
+
+    message = body.get("message")
+    text = message.get("content", "") if isinstance(message, dict) else ""
+    if not isinstance(text, str):
+        raise OllamaError("Ollama sent an unexpected response")
+    if not body.get("done"):
+        return ChatChunk(text)
+
+    def seconds(key: str) -> float:
+        value = body.get(key)
+        return value / 1e9 if isinstance(value, int | float) else 0.0
+
+    def count(key: str) -> int:
+        value = body.get(key)
+        return value if isinstance(value, int) else 0
+
+    return ChatChunk(
+        text,
+        ChatStats(
+            prompt_tokens=count("prompt_eval_count"),
+            answer_tokens=count("eval_count"),
+            prompt_seconds=seconds("prompt_eval_duration"),
+            answer_seconds=seconds("eval_duration"),
+            load_seconds=seconds("load_duration"),
+        ),
+    )
 
 
 def _describe(response: httpx.Response) -> str:
