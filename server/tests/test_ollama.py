@@ -3,7 +3,7 @@ import json
 import httpx
 import pytest
 
-from app.ollama import Ollama, OllamaError, model_ref
+from app.ollama import ChatChunk, ChatMessage, ChatStats, Ollama, OllamaError, model_ref
 
 
 def ollama_answering(handler: httpx.MockTransport) -> Ollama:
@@ -93,3 +93,90 @@ async def test_embed_count_must_match() -> None:
 
     with pytest.raises(OllamaError, match="one embedding per input"):
         await ollama.embed("nomic-embed-text", ["a", "b"])
+
+
+def ndjson(*lines: dict[str, object]) -> bytes:
+    return b"".join(json.dumps(line).encode() + b"\n" for line in lines)
+
+
+async def collect(ollama: Ollama) -> list[ChatChunk]:
+    return [
+        chunk
+        async for chunk in ollama.chat(
+            "llama3.2:3b",
+            [ChatMessage("user", "Hi?")],
+            context_tokens=8192,
+            temperature=0.1,
+        )
+    ]
+
+
+async def test_chat_streams_the_answer() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        assert body == {
+            "model": "llama3.2:3b",
+            "messages": [{"role": "user", "content": "Hi?"}],
+            "stream": True,
+            "options": {"num_ctx": 8192, "temperature": 0.1},
+        }
+        return httpx.Response(
+            200,
+            content=ndjson(
+                {"message": {"role": "assistant", "content": "Hel"}, "done": False},
+                {"message": {"role": "assistant", "content": "lo."}, "done": False},
+                {
+                    "message": {"role": "assistant", "content": ""},
+                    "done": True,
+                    "prompt_eval_count": 40,
+                    "prompt_eval_duration": 500_000_000,
+                    "eval_count": 2,
+                    "eval_duration": 100_000_000,
+                    "load_duration": 2_000_000_000,
+                },
+            ),
+        )
+
+    chunks = await collect(ollama_answering(httpx.MockTransport(handler)))
+
+    assert "".join(chunk.text for chunk in chunks) == "Hello."
+    assert [chunk.stats for chunk in chunks[:-1]] == [None, None]
+    assert chunks[-1].stats == ChatStats(
+        prompt_tokens=40,
+        answer_tokens=2,
+        prompt_seconds=0.5,
+        answer_seconds=0.1,
+        load_seconds=2.0,
+    )
+
+
+async def test_chat_model_missing() -> None:
+    response = httpx.Response(404, json={"error": "model 'llama3.2:3b' not found"})
+    ollama = ollama_answering(httpx.MockTransport(lambda _: response))
+
+    with pytest.raises(OllamaError, match=r"^Ollama: model 'llama3.2:3b' not found$"):
+        await collect(ollama)
+
+
+async def test_chat_error_in_the_middle_of_the_stream() -> None:
+    content = ndjson({"message": {"content": "Hel"}, "done": False}, {"error": "out of memory"})
+    ollama = ollama_answering(httpx.MockTransport(lambda _: httpx.Response(200, content=content)))
+
+    with pytest.raises(OllamaError, match="out of memory"):
+        await collect(ollama)
+
+
+async def test_chat_garbage() -> None:
+    content = b"not json\n"
+    ollama = ollama_answering(httpx.MockTransport(lambda _: httpx.Response(200, content=content)))
+
+    with pytest.raises(OllamaError, match="not JSON"):
+        await collect(ollama)
+
+
+async def test_chat_unreachable() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    with pytest.raises(OllamaError, match="unreachable"):
+        await collect(ollama_answering(httpx.MockTransport(handler)))

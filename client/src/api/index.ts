@@ -82,6 +82,45 @@ export interface DocumentList {
   indexer: IndexerState;
 }
 
+export interface Source {
+  n: number;
+  chunk_id: number;
+  document_id: number;
+  path: string;
+  title: string | null;
+  page_start: number;
+  page_end: number;
+  text: string;
+  score: number;
+  vector_rank: number | null;
+  keyword_rank: number | null;
+  similarity: number;
+}
+
+export interface AnswerTimings {
+  retrieval_ms: number;
+  first_token_ms: number | null;
+  total_ms: number;
+  prompt_tokens: number | null;
+  answer_tokens: number | null;
+  tokens_per_second: number | null;
+}
+
+export interface AnswerResult {
+  answer: string;
+  model: string;
+  citations: number[];
+  invalid_citations: number[];
+  not_found: boolean;
+  timings: AnswerTimings;
+}
+
+export type AnswerEvent =
+  | { type: "sources"; sources: Source[] }
+  | { type: "token"; text: string }
+  | ({ type: "done" } & AnswerResult)
+  | { type: "error"; message: string };
+
 export class ApiError extends Error {
   readonly status: number;
 
@@ -127,6 +166,52 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
+export async function readNdjson(
+  body: ReadableStream<Uint8Array>,
+  onLine: (value: unknown) => void,
+): Promise<void> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffered = "";
+
+  for (;;) {
+    const { done, value } = await reader.read();
+    buffered += done ? decoder.decode() : decoder.decode(value, { stream: true });
+
+    const lines = buffered.split("\n");
+    buffered = done ? "" : (lines.pop() ?? "");
+
+    for (const line of lines) {
+      if (line.trim()) onLine(JSON.parse(line));
+    }
+
+    if (done) return;
+  }
+}
+
+async function ask(
+  question: string,
+  onEvent: (event: AnswerEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const response = await fetch("/api/ask", {
+    method: "POST",
+    headers: { Accept: "application/x-ndjson", "Content-Type": "application/json" },
+    body: JSON.stringify({ question }),
+    signal,
+  });
+
+  if (!response.ok || !response.body) {
+    const body: unknown = await response.json().catch(() => null);
+    throw new ApiError(
+      response.status,
+      describeError(body) ?? `The question couldn't be sent (${response.status})`,
+    );
+  }
+
+  await readNdjson(response.body, (value) => onEvent(value as AnswerEvent));
+}
+
 export function documentFileUrl(id: number, page?: number): string {
   return `/api/documents/${id}/file${page ? `#page=${page}` : ""}`;
 }
@@ -142,4 +227,5 @@ export const api = {
       signal,
     }),
   syncDocuments: () => request<IndexerState>("/api/documents/sync", { method: "POST" }),
+  ask,
 };

@@ -53,6 +53,9 @@ services:
       WATCH_INTERVAL: ${WATCH_INTERVAL:-30}
       CHUNK_SIZE: ${CHUNK_SIZE:-1200}
       CHUNK_OVERLAP: ${CHUNK_OVERLAP:-200}
+      ANSWER_PASSAGES: ${ANSWER_PASSAGES:-6}
+      CHAT_CONTEXT: ${CHAT_CONTEXT:-8192}
+      CHAT_TEMPERATURE: ${CHAT_TEMPERATURE:-0.1}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     volumes:
       # Your PDFs, read-only: the server never changes them.

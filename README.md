@@ -115,6 +115,40 @@ docker compose exec server python -m app.ingest
 | `GET /api/documents/{id}/passages?offset=0&limit=20` | Its passages, in order, with their pages |
 | `GET /api/documents/{id}/file` | The PDF itself, shown in the browser (`#page=4` opens page 4) |
 
+### Asking
+
+Ask on the **Ask** page. The answer streams in as the model writes it, and each `[n]` in it is a link to the passage it came from: the file, the pages, the text, and a link that opens the PDF on that page.
+
+What happens to a question:
+
+1. **Search.** The question is embedded and two searches run in one SQL query: the closest passages by meaning (pgvector, cosine distance) and by keywords (Postgres full-text search, stemmed, any of the words). The two rankings are merged with [Reciprocal Rank Fusion](https://plg.uwaterloo.ca/~gvcormac/cormacksigir09-rrf.pdf), so a passage both searches find comes first, and a name or number that embeddings blur is still found by its exact words. Each source shows where it ranked in each search.
+2. **Answer.** The best 6 passages are numbered and given to the chat model, with instructions to answer from them only, cite each statement as `[n]`, and say *"I couldn't find this in the documents."* when they don't hold the answer.
+3. **Check.** When the answer is complete, its citations are checked against the passages it was given. A number that matches none (a small model sometimes invents `[7]` out of 6) is struck through and flagged, never linked. An answer that cites nothing gets a warning. The passages it read but didn't cite are folded away.
+
+From the terminal, the whole answer at once:
+
+```bash
+curl -s localhost:8000/api/ask -H 'Content-Type: application/json' \
+  -d '{"question": "How many layers does the encoder have?", "stream": false}'
+# For example:
+# {"question": "How many layers does the encoder have?",
+#  "answer": "The encoder is a stack of 6 identical layers [2].",
+#  "model": "llama3.2:3b",
+#  "sources": [{"n": 1, "path": "attention-is-all-you-need.pdf", "page_start": 2, "page_end": 2,
+#               "text": "...", "vector_rank": 1, "keyword_rank": 2, "similarity": 0.74}, ...],
+#  "citations": [2], "invalid_citations": [], "not_found": false,
+#  "timings": {"retrieval_ms": 180, "first_token_ms": 2900, "total_ms": 4100,
+#              "prompt_tokens": 1650, "answer_tokens": 15, "tokens_per_second": 21.4}}
+```
+
+Without `"stream": false`, the answer streams as newline-delimited JSON: a `sources` event, then `token` events as it is written, then `done` with the checked citations (or `error`). Stopping the request stops the model.
+
+| API | |
+|---|---|
+| `POST /api/ask` | `{"question": "...", "stream": true}`: the answer with its sources and citations |
+
+The model needs memory for its weights and for its context window: about 3 GB for `llama3.2:3b` with the default `CHAT_CONTEXT=8192`. If Ollama's process is killed while answering, the model ran out of memory: give Docker more memory, lower `CHAT_CONTEXT`, or pick a smaller model.
+
 ### Without Docker
 
 Requires [uv](https://docs.astral.sh/uv/) and Node 20.19+. Postgres and Ollama still run in Docker (or use your own Ollama, see below). In three terminals:
@@ -141,6 +175,9 @@ On a Mac, Ollama in Docker runs on the CPU only. The [Ollama app](https://ollama
 | `DOCUMENTS_DIR` | `../documents` | The folder of PDFs (`./documents`, mounted read-only in Docker) |
 | `WATCH_INTERVAL` | `30` | Seconds between checks of the folder; `0` checks only at startup and on **Scan now** |
 | `CHUNK_SIZE`, `CHUNK_OVERLAP` | `1200`, `200` | Passage length and how much of the passage before it repeats, in characters |
+| `ANSWER_PASSAGES` | `6` | Passages the chat model reads for each question |
+| `CHAT_CONTEXT` | `8192` | The chat model's context window in tokens: the passages, the question and the answer must fit. More needs more memory |
+| `CHAT_TEMPERATURE` | `0.1` | How freely the model words its answer; `0` gives the same answer every time |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warning` or `error` |
 | `WEB_PORT`, `SERVER_PORT` | `8080`, `8000` | Ports on the host, with Docker Compose |
 | `DB_PORT`, `OLLAMA_PORT` | `55432`, `11434` | Postgres and Ollama on the host, bound to `127.0.0.1` only |
@@ -179,20 +216,23 @@ server/                 the API server
     ollama.py         async client for the Ollama API
     status.py         checks Postgres, pgvector, Ollama and the models
     documents.py      documents and passages in Postgres
+    retrieval.py      hybrid search: pgvector + full-text, fused by rank
+    answers.py        the prompt, the streamed answer, the citation check
     ingest/
       pdf.py          text out of a PDF, page by page, cleaned up
       chunking.py     pages into passages that remember their pages
       embeddings.py   the prefixes some embedding models expect
       indexer.py      keeps the index in step with the folder; the watcher
       __main__.py     python -m app.ingest
-    routes/           /health, /api/status, /api/documents
+    routes/           /health, /api/status, /api/documents, /api/ask
   tests/
 client/                 Folio, the web UI
   src/
     app/              theme, router, query client
-    api/              typed fetch client
+    api/              typed fetch client; reads the streamed answer
     components/layout sidebar, header (server status, theme toggle), footer
-    features/         pages: overview (system status, how it works), documents,
+    features/         pages: overview (system status, how it works), ask (streamed
+                      answers with linked citations and sources), documents,
                       a document with its passages, not found
   nginx.conf          serves the build, proxies /api and /health to the server
 docker-compose.yml      Postgres + pgvector, Ollama, the server, the UI

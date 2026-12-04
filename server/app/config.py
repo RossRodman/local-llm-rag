@@ -35,6 +35,13 @@ class Settings(BaseSettings):
     # Passages sent to the embedding model per request.
     embed_batch_size: int = Field(default=16, ge=1, le=256)
 
+    # Answers: how many passages the chat model reads for each question, the
+    # size of its context window in tokens (the passages, the question and the
+    # answer must fit), and how freely it words the answer (0 = always the same).
+    answer_passages: int = Field(default=6, ge=1, le=20)
+    chat_context: int = Field(default=8192, ge=2048, le=131072)
+    chat_temperature: float = Field(default=0.1, ge=0, le=2)
+
     log_level: Literal["debug", "info", "warning", "error"] = "info"
 
     @field_validator("database_url")

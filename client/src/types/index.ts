@@ -1,4 +1,7 @@
 export type {
+  AnswerEvent,
+  AnswerResult,
+  AnswerTimings,
   Component,
   Document,
   DocumentDetail,
@@ -9,6 +12,7 @@ export type {
   Model,
   Passage,
   PassagePage,
+  Source,
   SyncReport,
   SystemStatus,
 } from "@/api";
