@@ -89,6 +89,7 @@ def create_app(
                     passages=settings.answer_passages,
                     context_tokens=settings.chat_context,
                     temperature=settings.chat_temperature,
+                    answer_tokens=settings.answer_tokens,
                 )
                 if watch:
                     watcher = asyncio.create_task(app.state.indexer.watch(), name="indexer")

@@ -128,6 +128,20 @@ function useElapsedSeconds(): number {
 }
 
 function Checks({ result }: { result: NonNullable<Exchange["result"]> }) {
+  return (
+    <>
+      {result.cut_off && (
+        <Alert severity="warning">
+          The answer was stopped at its length limit, unfinished. The model may have
+          been repeating itself: try again, or pick a larger model.
+        </Alert>
+      )}
+      <CitationCheck result={result} />
+    </>
+  );
+}
+
+function CitationCheck({ result }: { result: NonNullable<Exchange["result"]> }) {
   if (result.invalid_citations.length > 0) {
     const numbers = result.invalid_citations.map((n) => `[${n}]`).join(", ");
     return (

@@ -1,0 +1,127 @@
+# Questions about the sample PDFs, with where the answer is. The benchmark
+# (python -m app.bench, see the README) asks each one and scores the answer:
+#
+#   source, page  where the answer is: the passage the search should find and
+#                 the answer should cite
+#   expect        text the answer must contain, all of them. "a|b" accepts
+#                 either, since a model may write "two years" or "2 years"
+#   not_found     the documents don't say: the right answer is "I couldn't
+#                 find this in the documents.", not a guess
+#
+# Every fact is made up (see make.py), so a model can't know it beforehand.
+
+# Employee handbook
+
+[[question]]
+question = "How many days of paid vacation do employees get per year?"
+expect = ["25"]
+source = "harbor-lane-employee-handbook.pdf"
+page = 2
+
+[[question]]
+question = "How many unused vacation days can I carry over to next year?"
+expect = ["5|five"]
+source = "harbor-lane-employee-handbook.pdf"
+page = 2
+
+[[question]]
+question = "From which day of sick leave do I need a doctor's note?"
+expect = ["4|fourth"]
+source = "harbor-lane-employee-handbook.pdf"
+page = 2
+
+[[question]]
+question = "How much is the home office allowance?"
+expect = ["600"]
+source = "harbor-lane-employee-handbook.pdf"
+page = 3
+
+[[question]]
+question = "What is the hotel limit per night on a business trip to Paris?"
+expect = ["240"]
+source = "harbor-lane-employee-handbook.pdf"
+page = 4
+
+[[question]]
+question = "What should I do if my work laptop is stolen?"
+expect = ["24"]
+source = "harbor-lane-employee-handbook.pdf"
+page = 5
+
+# Lease
+
+[[question]]
+question = "How much is the monthly rent for apartment 14B?"
+expect = ["1,850|1850"]
+source = "lease-14b-alder-street.pdf"
+page = 1
+
+[[question]]
+question = "What happens if the rent is paid late?"
+expect = ["75"]
+source = "lease-14b-alder-street.pdf"
+page = 1
+
+[[question]]
+question = "Within how many days is the security deposit returned?"
+expect = ["21"]
+source = "lease-14b-alder-street.pdf"
+page = 2
+
+[[question]]
+question = "Can the tenant keep a dog?"
+expect = ["25"]
+source = "lease-14b-alder-street.pdf"
+page = 3
+
+[[question]]
+question = "How much notice does the tenant need to give to end the lease?"
+expect = ["60|sixty"]
+source = "lease-14b-alder-street.pdf"
+page = 4
+
+# Kettle manual
+
+[[question]]
+question = "What is the capacity of the Brewline K2 kettle?"
+expect = ["1.7"]
+source = "brewline-k2-kettle-manual.pdf"
+page = 1
+
+[[question]]
+question = "What temperature should I use for green tea?"
+expect = ["70"]
+source = "brewline-k2-kettle-manual.pdf"
+page = 2
+
+[[question]]
+question = "How do I descale the kettle?"
+expect = ["citric|vinegar"]
+source = "brewline-k2-kettle-manual.pdf"
+page = 3
+
+[[question]]
+question = "The kettle shows E3. What does it mean?"
+expect = ["overheat"]
+source = "brewline-k2-kettle-manual.pdf"
+page = 3
+
+[[question]]
+question = "How long is the kettle's warranty if I register it?"
+expect = ["3|three"]
+source = "brewline-k2-kettle-manual.pdf"
+page = 4
+
+# Not in the documents: a good answer says so instead of guessing.
+
+[[question]]
+question = "What is the Wi-Fi password at the office?"
+not_found = true
+
+[[question]]
+question = "Is a parking space included with apartment 14B?"
+not_found = true
+
+[[question]]
+question = "Who won the 2018 FIFA World Cup?"
+not_found = true

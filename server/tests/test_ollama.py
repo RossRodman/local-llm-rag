@@ -160,6 +160,7 @@ async def collect(ollama: Ollama) -> list[ChatChunk]:
             [ChatMessage("user", "Hi?")],
             context_tokens=8192,
             temperature=0.1,
+            max_tokens=1024,
         )
     ]
 
@@ -171,7 +172,7 @@ async def test_chat_streams_the_answer() -> None:
             "model": "llama3.2:3b",
             "messages": [{"role": "user", "content": "Hi?"}],
             "stream": True,
-            "options": {"num_ctx": 8192, "temperature": 0.1},
+            "options": {"num_ctx": 8192, "temperature": 0.1, "num_predict": 1024},
         }
         return httpx.Response(
             200,
@@ -201,6 +202,21 @@ async def test_chat_streams_the_answer() -> None:
         answer_seconds=0.1,
         load_seconds=2.0,
     )
+
+
+async def test_chat_stopped_at_the_length_limit() -> None:
+    response = httpx.Response(
+        200,
+        content=ndjson(
+            {"message": {"content": "again and again"}, "done": False},
+            {"message": {"content": ""}, "done": True, "done_reason": "length", "eval_count": 1024},
+        ),
+    )
+
+    chunks = await collect(ollama_answering(httpx.MockTransport(lambda _: response)))
+
+    assert chunks[-1].stats is not None
+    assert chunks[-1].stats.cut_off is True
 
 
 async def test_chat_model_missing() -> None:

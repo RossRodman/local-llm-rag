@@ -7,6 +7,7 @@ from app import retrieval
 from app.answers import (
     NO_DOCUMENTS,
     NOT_FOUND,
+    REMINDER,
     Answerer,
     AnswerEvent,
     DoneEvent,
@@ -104,7 +105,7 @@ def test_build_messages_numbers_the_sources() -> None:
         "Sources:\n\n"
         "[1] rules.pdf, page 1\nPassage 1.\n\n"
         '[2] hr/handbook.pdf ("HR"), pages 3-4\nPassage 2.\n\n'
-        "Question: When is lunch?"
+        "Question: When is lunch?\n\n" + REMINDER
     )
 
 
@@ -130,6 +131,7 @@ def make_answerer(model: FakeChat) -> Answerer:
         passages=6,
         context_tokens=8192,
         temperature=0.1,
+        answer_tokens=1024,
     )
 
 
@@ -156,6 +158,7 @@ async def test_streams_sources_tokens_then_the_checked_answer(found: list[Hit]) 
     assert last.citations == [1]
     assert last.invalid_citations == [9]
     assert last.not_found is False
+    assert last.cut_off is False
     assert last.model == "llama3.2:3b"
     assert last.timings.prompt_tokens == 100
     assert last.timings.tokens_per_second == 20.0
@@ -169,6 +172,17 @@ async def test_the_question_is_embedded_as_a_query(found: list[Hit]) -> None:
 
     assert model.texts == ["search_query: When is lunch?"]
     assert "Question: When is lunch?" in model.chats[0][1].content
+
+
+async def test_an_answer_stopped_at_the_length_limit(found: list[Hit]) -> None:
+    model = FakeChat("Lunch, lunch, lunch")
+    model.cut_off = True
+
+    done = (await events(model))[-1]
+
+    assert model.max_tokens == [1024]
+    assert isinstance(done, DoneEvent)
+    assert done.cut_off is True
 
 
 async def test_not_found(found: list[Hit]) -> None:

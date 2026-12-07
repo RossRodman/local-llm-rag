@@ -96,11 +96,21 @@ def describe_source(n: int, hit: Hit) -> str:
     return f"[{n}] {hit.path}{title}, {pages}\n{hit.text}"
 
 
+# Repeated after the question: models follow what they read last. Without it,
+# llama3.2:3b answered all 16 benchmark questions right but cited the page in
+# only 5; with it, in 15 (see benchmarks/). The 1-1.5B models do worse with it,
+# but they are unreliable here either way.
+REMINDER = (
+    "Answer from the sources above. Put the number of the source in square brackets "
+    f"after each statement, like [1]. If they don't answer the question, reply: {NOT_FOUND}"
+)
+
+
 def build_messages(question: str, hits: Sequence[Hit]) -> list[ChatMessage]:
     sources = "\n\n".join(describe_source(n, hit) for n, hit in enumerate(hits, start=1))
     return [
         ChatMessage("system", SYSTEM_PROMPT),
-        ChatMessage("user", f"Sources:\n\n{sources}\n\nQuestion: {question}"),
+        ChatMessage("user", f"Sources:\n\n{sources}\n\nQuestion: {question}\n\n{REMINDER}"),
     ]
 
 
@@ -141,6 +151,8 @@ class DoneEvent(BaseModel):
     invalid_citations: list[int]
     # The model said the documents don't answer the question.
     not_found: bool
+    # The answer reached ANSWER_TOKENS and was stopped there, unfinished.
+    cut_off: bool = False
     timings: Timings
 
 
@@ -162,6 +174,7 @@ class AnswerModel(Protocol):
         *,
         context_tokens: int,
         temperature: float,
+        max_tokens: int,
     ) -> AsyncGenerator[ChatChunk]: ...
 
 
@@ -177,6 +190,7 @@ class Answerer:
         passages: int,
         context_tokens: int,
         temperature: float,
+        answer_tokens: int,
     ) -> None:
         self._pool = pool
         self._ollama = ollama
@@ -186,6 +200,7 @@ class Answerer:
         self._passages = passages
         self._context_tokens = context_tokens
         self._temperature = temperature
+        self._answer_tokens = answer_tokens
 
     async def ask(self, question: str, *, model: str | None = None) -> AsyncIterator[AnswerEvent]:
         """The sources first, then the answer piece by piece, then the checked result.
@@ -228,6 +243,7 @@ class Answerer:
                     messages,
                     context_tokens=self._context_tokens,
                     temperature=self._temperature,
+                    max_tokens=self._answer_tokens,
                 )
             ) as chunks:
                 async for chunk in chunks:
@@ -284,6 +300,7 @@ def _done(
         citations=valid,
         invalid_citations=invalid,
         not_found=is_not_found(answer) if not_found is None else not_found,
+        cut_off=stats.cut_off if stats else False,
         timings=Timings(
             retrieval_ms=retrieval_ms,
             first_token_ms=first_token_ms,

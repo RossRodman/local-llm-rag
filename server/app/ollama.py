@@ -53,6 +53,8 @@ class ChatStats:
     prompt_seconds: float
     answer_seconds: float
     load_seconds: float
+    # The answer stopped at the length limit, not because it was complete.
+    cut_off: bool = False
 
 
 @dataclass(frozen=True)
@@ -121,8 +123,12 @@ class Ollama:
         *,
         context_tokens: int,
         temperature: float,
+        max_tokens: int,
     ) -> AsyncGenerator[ChatChunk]:
         """Stream an answer, piece by piece. The last chunk carries the stats.
+
+        The answer stops after `max_tokens`: a small model sometimes repeats
+        itself without end, and would keep the machine busy until it is stopped.
 
         Closing the iterator early closes the connection, which stops Ollama
         writing the rest of the answer.
@@ -131,7 +137,11 @@ class Ollama:
             "model": model,
             "messages": [{"role": m.role, "content": m.content} for m in messages],
             "stream": True,
-            "options": {"num_ctx": context_tokens, "temperature": temperature},
+            "options": {
+                "num_ctx": context_tokens,
+                "temperature": temperature,
+                "num_predict": max_tokens,
+            },
         }
         try:
             async with self._client.stream(
@@ -224,6 +234,7 @@ def _chat_chunk(line: str) -> ChatChunk:
             prompt_seconds=seconds("prompt_eval_duration"),
             answer_seconds=seconds("eval_duration"),
             load_seconds=seconds("load_duration"),
+            cut_off=body.get("done_reason") == "length",
         ),
     )
 

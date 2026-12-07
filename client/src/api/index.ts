@@ -94,6 +94,8 @@ export interface InstalledModel {
 export interface ModelList {
   chat_model: string;
   embed_model: string;
+  answer_passages: number;
+  chat_context: number;
   models: InstalledModel[];
 }
 
@@ -127,6 +129,7 @@ export interface AnswerResult {
   citations: number[];
   invalid_citations: number[];
   not_found: boolean;
+  cut_off: boolean;
   timings: AnswerTimings;
 }
 

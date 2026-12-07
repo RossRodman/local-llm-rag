@@ -33,6 +33,7 @@ class Answer(BaseModel):
     citations: list[int]
     invalid_citations: list[int]
     not_found: bool
+    cut_off: bool = False
     timings: Timings
 
 

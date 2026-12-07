@@ -135,6 +135,8 @@ class FakeChat(FakeEmbedder):
         self.chat_error: Exception | None = None
         self.chats: list[list[ChatMessage]] = []
         self.chat_models: list[str] = []
+        self.max_tokens: list[int] = []
+        self.cut_off = False
 
     async def chat(
         self,
@@ -143,9 +145,11 @@ class FakeChat(FakeEmbedder):
         *,
         context_tokens: int,
         temperature: float,
+        max_tokens: int,
     ) -> AsyncGenerator[ChatChunk]:
         self.chats.append(list(messages))
         self.chat_models.append(model)
+        self.max_tokens.append(max_tokens)
         for start in range(0, len(self.reply), 5):
             yield ChatChunk(self.reply[start : start + 5])
             if self.chat_error:
@@ -158,5 +162,6 @@ class FakeChat(FakeEmbedder):
                 prompt_seconds=1.0,
                 answer_seconds=0.5,
                 load_seconds=0.0,
+                cut_off=self.cut_off,
             ),
         )
