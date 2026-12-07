@@ -10,6 +10,7 @@ def test_lists_the_downloaded_models(client: TestClient, ollama: FakeOllama) -> 
 
     assert body["chat_model"] == "llama3.2:3b"
     assert body["embed_model"] == "nomic-embed-text:latest"
+    assert (body["answer_passages"], body["chat_context"]) == (6, 8192)
     assert [(m["name"], m["chat"]) for m in body["models"]] == [
         ("llama3.2:3b", True),
         ("nomic-embed-text:latest", False),

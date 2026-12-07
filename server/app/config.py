@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     answer_passages: int = Field(default=6, ge=1, le=20)
     chat_context: int = Field(default=8192, ge=2048, le=131072)
     chat_temperature: float = Field(default=0.1, ge=0, le=2)
+    # The longest answer, in tokens: a model that repeats itself is stopped there.
+    answer_tokens: int = Field(default=1024, ge=64, le=8192)
 
     log_level: Literal["debug", "info", "warning", "error"] = "info"
 

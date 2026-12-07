@@ -1,0 +1,20 @@
+# Ollama on an NVIDIA GPU, on Linux or Windows (WSL 2):
+#
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
+#
+# Needs the NVIDIA driver and the NVIDIA Container Toolkit on the host:
+# https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html
+# Combines with the sealed mode: add -f docker-compose.offline.yml as well.
+#
+# On a Mac, Docker can't reach the Apple GPU: run the Ollama app instead (see
+# the README, "Which model on which hardware").
+
+services:
+  ollama:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

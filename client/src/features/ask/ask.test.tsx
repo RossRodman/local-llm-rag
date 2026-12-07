@@ -66,6 +66,7 @@ function answer(text: string, extra: Partial<Extract<AnswerEvent, { type: "done"
       citations: [1],
       invalid_citations: [],
       not_found: false,
+      cut_off: false,
       timings: {
         retrieval_ms: 120,
         first_token_ms: 2_400,
@@ -99,6 +100,8 @@ async function askQuestion(question: string) {
 const MODELS: ModelList = {
   chat_model: "llama3.2:3b",
   embed_model: "nomic-embed-text:latest",
+  answer_passages: 6,
+  chat_context: 8192,
   models: [
     {
       name: "llama3.2:3b",
@@ -201,6 +204,15 @@ describe("Ask page", () => {
     await askQuestion("How many layers?");
 
     expect(await screen.findByText(/This answer cites no source/)).toBeInTheDocument();
+  });
+
+  it("says when the answer was stopped at its length limit", async () => {
+    mockAsk(answer("Six layers [1], six layers [1], six", { cut_off: true }));
+    renderRoute("/ask");
+
+    await askQuestion("How many layers?");
+
+    expect(await screen.findByText(/stopped at its length limit/)).toBeInTheDocument();
   });
 
   it("shows Ollama's error", async () => {

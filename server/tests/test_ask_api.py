@@ -7,6 +7,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
+from app.answers import REMINDER
 from app.db import Database
 from app.main import create_app
 from app.ollama import OllamaError
@@ -83,7 +84,7 @@ async def test_streams_the_answer(client: httpx.AsyncClient, model: ChatOllama) 
     # The model was given the passages, numbered, and the question as asked.
     prompt = model.chats[0][-1].content
     assert f"[{lunch['n']}] rules.pdf, page 1\nLunch is from noon to one." in prompt
-    assert prompt.endswith("Question: When is lunch?")
+    assert prompt.endswith(f"Question: When is lunch?\n\n{REMINDER}")
 
 
 async def test_whole_answer_at_once(client: httpx.AsyncClient) -> None:

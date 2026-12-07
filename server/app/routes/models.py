@@ -18,6 +18,10 @@ class InstalledModel(BaseModel):
 class ModelList(BaseModel):
     chat_model: str
     embed_model: str
+    # How each question is answered: the passages the model reads, and the
+    # context window it reads them in (tokens).
+    answer_passages: int
+    chat_context: int
     models: list[InstalledModel]
 
 
@@ -44,6 +48,8 @@ async def list_models(request: Request) -> ModelList:
     return ModelList(
         chat_model=model_ref(settings.chat_model),
         embed_model=model_ref(settings.embed_model),
+        answer_passages=settings.answer_passages,
+        chat_context=settings.chat_context,
         models=[installed(model) for model in models],
     )
 

@@ -10,6 +10,36 @@
 ![MUI](https://img.shields.io/badge/Material_UI-9-007FFF?logo=mui&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-compose-2496ED?logo=docker&logoColor=white)
 
+## See it in action
+
+Folio with the three [sample PDFs](#try-it-with-the-sample-pdfs) indexed (a company handbook, an apartment lease, a kettle manual) and `llama3.2:3b` answering, on a MacBook Air M3.
+
+### 1. An answer, and the page it came from
+
+![The Ask page: "Can the tenant keep a dog?" answered from the lease, with the cited passage below it](docs/screenshots/ask.png)
+
+*Can the tenant keep a dog?* The answer streams in as the model writes it. The **1** after it is the citation: it links to the passage below, from the lease, which the search ranked first by meaning and second by keywords. **Pages 2–4** opens the PDF on that page. The five passages the model read but didn't cite are folded away. Under the answer: the model that wrote it, and how long the search, the first word and the whole answer took. The **Model** menu switches between the downloaded models.
+
+### 2. When the documents don't say
+
+![The Ask page: "What is the Wi-Fi password at the office?" answered with "I couldn't find this in the documents."](docs/screenshots/not-found.png)
+
+*What is the Wi-Fi password at the office?* None of the documents say, so the model answers *"I couldn't find this in the documents."* instead of making one up, and the closest passages it was given are shown, to check for yourself.
+
+### 3. The documents, and what the model reads
+
+![The Documents page: three PDFs with their pages, passages, size and status](docs/screenshots/documents.png)
+
+The Documents page lists every PDF in `./documents` with its pages, passages and status, and notices new, changed and deleted files on its own. A document's page shows its passages exactly as the model reads them, each with the pages it spans:
+
+![A document's page: the lease and its four passages, with their pages](docs/screenshots/document.png)
+
+### 4. The system at a glance
+
+![The Overview: Postgres, Ollama and both models ready, and how a question is answered](docs/screenshots/overview.png)
+
+The Overview checks every part every 10 seconds (Postgres with pgvector, Ollama, the chat and embedding models) and says what is missing, such as a model still downloading.
+
 ## How it works
 
 ```mermaid
@@ -30,6 +60,67 @@ flowchart LR
 4. **Retrieve.** A question finds the closest passages, by meaning (vectors) and by keywords (Postgres full-text search).
 5. **Answer with sources.** The local LLM gets the question and those passages, answers from them only, and cites each one as `[1]`, `[2]`. The citations are checked against the passages it was given, and each one links to the file and page. If the documents don't hold the answer, it says so.
 6. **Offline.** Models are downloaded once. After that the whole stack runs with the network cable unplugged.
+
+## Which model on which hardware
+
+Measured with the [benchmark](#benchmark-your-machine): 19 questions about the sample PDFs, 16 that they answer and 3 that they don't, asked through the API exactly as Folio asks them ([every answer](benchmarks/2026-12-07-macbook-air-apple-m3-16-gb.md)).
+
+**MacBook Air M3, 16 GB**, Ollama app (Apple GPU), 8,192-token context:
+
+| Model | Download | In memory | Correct | Cites the page | Says when it can't answer | Speed | First word |
+|---|---|---|---|---|---|---|---|
+| **`llama3.2:3b`** (default) | 2.0 GB | 3.1 GB | **16/16** | **15/16** | **3/3** | 21 tokens/s | 9.3 s |
+| **`qwen2.5:3b`** | 1.9 GB | 2.4 GB | **16/16** | 14/16 | **3/3** | 20 tokens/s | 8.1 s |
+| `qwen2.5:1.5b` | 1.0 GB | 1.4 GB | 7/16 | 10/16 | 2/3 | 61 tokens/s | 3.6 s |
+| `llama3.2:1b` | 1.3 GB | 1.7 GB | 5/16 | 9/16 | 2/3 | 42 tokens/s | 2.0 s |
+
+The 3B models are the smallest that are right every time: they answer all 16, cite the page, say so when the documents don't answer, and never cite a passage they weren't given. The 1–1.5B models are two to three times faster but get most answers wrong, or invent citations (62 from `llama3.2:1b`). The search is not the problem: the passage with the answer was ranked first for all 16 questions. **First word** is mostly the model reading the prompt, about 2,000 tokens of passages; the first answer after a model loads takes 2 to 3.5 seconds longer. These numbers are on the slow side: the Mac was busy with other work during the run, with a 6 GB Docker VM beside it.
+
+For other hardware, what fits. In memory: the measured numbers above, and for the larger models their download plus the context window, about 0.5–1.5 GB at 8,192 tokens:
+
+| Hardware | Chat model | |
+|---|---|---|
+| 8 GB RAM, no GPU (an older laptop, a small server) | `llama3.2:3b` or `qwen2.5:3b`, with `CHAT_CONTEXT=4096` | Fits in about 3 GB. On a CPU, expect a few tokens per second and tens of seconds before the first word: usable, not quick. The smaller models are faster but often wrong |
+| 16 GB Apple Silicon | `llama3.2:3b` or `qwen2.5:3b` (measured above); `qwen2.5:7b` or `llama3.1:8b` fit too (about 6 GB) | Run the [Ollama app](https://ollama.com/download), not the `ollama` container: Docker on a Mac has no access to the GPU |
+| 32 GB+ Apple Silicon | `qwen2.5:7b`, `llama3.1:8b`, or `qwen2.5:14b` (about 11 GB) | |
+| NVIDIA GPU, 6–8 GB | `llama3.2:3b` or `qwen2.5:3b`, all on the GPU; `qwen2.5:7b` fits 8 GB with `CHAT_CONTEXT=4096` | With [`docker-compose.gpu.yml`](docker-compose.gpu.yml) |
+| NVIDIA GPU, 12 GB+ | `qwen2.5:7b` or `llama3.1:8b`; `qwen2.5:14b` from 16 GB | With [`docker-compose.gpu.yml`](docker-compose.gpu.yml) |
+
+Ollama runs a model on the GPU when it fits there, and splits it between GPU and CPU when it doesn't. The benchmark reports which (`GPU`, `CPU`, or the share on the GPU).
+
+### Benchmark your machine
+
+With the stack running and the [sample PDFs](#try-it-with-the-sample-pdfs) indexed, on the machine itself (not in a container, so it can tell the hardware):
+
+```bash
+cp samples/*.pdf documents/
+cd server
+uv run python -m app.bench                                   # every downloaded chat model
+uv run python -m app.bench --models llama3.2:3b,qwen2.5:7b   # or some of them
+```
+
+```text
+MacBook Air, Apple M3, 16 GB: 19 questions
+
+llama3.2:3b
+  ✓  14.8 s  How many days of paid vacation do employees get per year?
+  ✓   2.6 s  How many unused vacation days can I carry over to next year?
+  ...
+```
+
+For each model, it unloads the others, asks every question in [samples/questions.toml](samples/questions.toml) through the API (the same search, prompt and settings as Folio) and scores each answer:
+
+- **Correct**: it contains the expected facts (`"1,850|1850"` accepts either; a number must stand alone, so `25` doesn't match `250`), or, for the 3 questions the documents don't answer, it says so.
+- **Cites the page**: one of its citations is the passage from the page that holds the answer.
+- **Invented citations**: numbers that match none of the passages it was given.
+- **Speed**, **first word**, the first answer (which loads the model), and the **memory** the loaded model takes and where it runs, from Ollama (`/api/ps`).
+
+The results go to `benchmarks/<date>-<machine>.md`, a summary and then every answer, so a score can be checked against what the model actually wrote, and the same as JSON. `--machine "Desktop, RTX 4070 12 GB"` names the hardware when it can't be detected; `--api` and `--ollama` point it at another server.
+
+The benchmark already changed the project twice:
+
+- **The prompt.** `llama3.2:3b` answered all 16 questions right but cited the page in only 5: it read the citation rule in the system prompt, then the long passages, and forgot the rule. Repeating it after the question raised that to 15 of 16. The same reminder makes the 1B models worse, but they were unreliable here either way.
+- **The answer length limit.** `llama3.2:1b` once repeated itself for 31,000 tokens, keeping the machine busy until it was stopped. Answers now stop at `ANSWER_TOKENS` (1,024 by default) and are marked as cut off.
 
 ## Tech stack
 
@@ -114,6 +205,16 @@ docker compose exec server python -m app.ingest
 | `GET /api/documents/{id}/passages?offset=0&limit=20` | Its passages, in order, with their pages |
 | `GET /api/documents/{id}/file` | The PDF itself, shown in the browser (`#page=4` opens page 4) |
 
+### Try it with the sample PDFs
+
+`samples/` has three short made-up documents of different kinds, so a question has to find the right file and page among them: a company handbook ([harbor-lane-employee-handbook.pdf](samples/harbor-lane-employee-handbook.pdf), 5 pages), an apartment lease ([lease-14b-alder-street.pdf](samples/lease-14b-alder-street.pdf), 4 pages) and a kettle manual ([brewline-k2-kettle-manual.pdf](samples/brewline-k2-kettle-manual.pdf), 4 pages). Every fact in them is invented, so a model can't answer from what it already knows.
+
+```bash
+cp samples/*.pdf documents/
+```
+
+Then ask, for example: *How much is the home office allowance?*, *Can the tenant keep a dog?*, *The kettle shows E3. What does it mean?*, or something they don't say, like *What is the Wi-Fi password at the office?* [samples/questions.toml](samples/questions.toml) has 19 such questions with where each answer is; the [benchmark](#benchmark-your-machine) scores the models with them. `python3 samples/make.py` writes the PDFs again.
+
 ### Asking
 
 Ask on the **Ask** page. The answer streams in as the model writes it, and each `[n]` in it is a link to the passage it came from: the file, the pages, the text, and a link that opens the PDF on that page.
@@ -181,15 +282,15 @@ Asking: What is this document about?
   ...
 ```
 
-Then it asks the question through nginx and prints the answer with the passages it cites. It passes when there is an answer, from passages it found, with no citation naming a passage it wasn't given, and, with `EXPECT`, containing that text. The same probes succeed against the usual stack, so a pass means the network is sealed, not that the probe is broken. CI runs the whole check on every push: it downloads `qwen2.5:0.5b` and `nomic-embed-text` online, makes a PDF, then runs the check sealed (`QUESTION="When is lunch served?" EXPECT="12:30"`). Run it on your own documents with `QUESTION="..." scripts/offline-check.sh`; go back to the usual stack with `docker compose up -d`.
+Then it asks the question through nginx and prints the answer with the passages it cites. It passes when there is an answer, from passages it found, with no citation naming a passage it wasn't given, and, with `EXPECT`, containing that text. The same probes succeed against the usual stack, so a pass means the network is sealed, not that the probe is broken. CI runs the whole check on every push: it downloads `qwen2.5:3b` and `nomic-embed-text` online, copies in the [sample PDFs](#try-it-with-the-sample-pdfs), then runs the check sealed and asks how many vacation days employees get (`EXPECT="25"`). Run it on your own documents with `QUESTION="..." scripts/offline-check.sh`; go back to the usual stack with `docker compose up -d`.
 
 ### Models: Llama or Qwen
 
-`CHAT_MODEL` answers by default; `EMBED_MODEL` embeds. Any [Ollama model](https://ollama.com/library) works. Chat models that do well here:
+`CHAT_MODEL` answers by default; `EMBED_MODEL` embeds. Any [Ollama model](https://ollama.com/library) works; [Which model on which hardware](#which-model-on-which-hardware) has how they compare. Chat models to choose from:
 
 | | Llama | Qwen |
 |---|---|---|
-| **Small** | `llama3.2:1b` (1.3 GB) | `qwen2.5:1.5b` (1.0 GB) |
+| **Small** (fast, but often wrong here) | `llama3.2:1b` (1.3 GB) | `qwen2.5:1.5b` (1.0 GB) |
 | **Default size** | `llama3.2:3b` (2.0 GB, the default) | `qwen2.5:3b` (1.9 GB) |
 | **Larger** | `llama3.1:8b` (4.9 GB) | `qwen2.5:7b` (4.7 GB), `qwen2.5:14b` (9.0 GB) |
 
@@ -230,6 +331,7 @@ On a Mac, Ollama in Docker runs on the CPU only. The [Ollama app](https://ollama
 | `ANSWER_PASSAGES` | `6` | Passages the chat model reads for each question |
 | `CHAT_CONTEXT` | `8192` | The chat model's context window in tokens: the passages, the question and the answer must fit. More needs more memory |
 | `CHAT_TEMPERATURE` | `0.1` | How freely the model words its answer; `0` gives the same answer every time |
+| `ANSWER_TOKENS` | `1024` | The longest answer, in tokens. A model that repeats itself is stopped there and the answer is marked as cut off |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warning` or `error` |
 | `WEB_PORT`, `SERVER_PORT` | `8080`, `8000` | Ports on the host, with Docker Compose |
 | `DB_PORT`, `OLLAMA_PORT` | `55432`, `11434` | Postgres and Ollama on the host, bound to `127.0.0.1` only |
@@ -245,6 +347,7 @@ On a Mac, Ollama in Docker runs on the CPU only. The [Ollama app](https://ollama
 | `make typecheck` | mypy, strict |
 | `make check` | All of the above |
 | `uv run python -m app.ingest` | Index the documents folder once |
+| `uv run python -m app.bench` | Benchmark the chat models on this machine, see [Benchmark your machine](#benchmark-your-machine) |
 
 | In `client/` | |
 |---|---|
@@ -277,6 +380,8 @@ server/                 the API server
       indexer.py      keeps the index in step with the folder; the watcher
       __main__.py     python -m app.ingest
     routes/           /health, /api/status, /api/documents, /api/ask, /api/models
+    bench/            python -m app.bench: asks the sample questions with each model,
+                      scores the answers, measures speed and memory
   tests/
 client/                 Folio, the web UI
   src/
@@ -289,6 +394,11 @@ client/                 Folio, the web UI
   nginx.conf          serves the build, proxies /api and /health to the server
 scripts/
   offline-check.sh      proves the sealed stack has no way out, and still answers
+samples/                three made-up PDFs, the script that writes them, and
+                        questions.toml: questions with where each answer is
+benchmarks/             benchmark results: a summary, then every answer (and JSON)
 docker-compose.yml      Postgres + pgvector, Ollama, the models download, the server, the UI
 docker-compose.offline.yml   the sealed mode: an internal network, no route out
+docker-compose.gpu.yml  Ollama on an NVIDIA GPU
+docs/screenshots/       the screenshots in this README
 ```
